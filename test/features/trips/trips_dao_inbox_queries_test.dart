@@ -30,18 +30,21 @@ void main() {
   /// Insert a trip with the given status + endedAt; returns its id.
   Future<int> seedTrip({
     required TripStatus status,
+    DateTime? startedAt,
     DateTime? endedAt,
     double? distanceMeters,
     int? durationSeconds,
+    double? elevationGainM,
   }) {
     return db
         .into(db.trips)
         .insert(
           TripsCompanion.insert(
-            startedAt: DateTime(2026, 7, 9, 8),
+            startedAt: startedAt ?? DateTime(2026, 7, 9, 8),
             endedAt: Value(endedAt ?? DateTime(2026, 7, 9, 9)),
             distanceMeters: Value(distanceMeters),
             durationSeconds: Value(durationSeconds),
+            elevationGainM: Value(elevationGainM),
             status: Value(status),
             manuallyStarted: const Value(false),
           ),
@@ -230,6 +233,87 @@ void main() {
         DateTime(2026, 7, 9, 10),
         DateTime(2026, 7, 9, 8),
       ]);
+    });
+  });
+
+  group('sequenceNumber (#N chronological ordinal)', () {
+    test('ranks by started_at ascending over ALL trips', () async {
+      // Insert out of chronological order; ordinal must follow started_at.
+      final second = await seedTrip(
+        status: TripStatus.confirmed,
+        startedAt: DateTime(2026, 7, 9, 10),
+        endedAt: DateTime(2026, 7, 9, 11),
+      );
+      final first = await seedTrip(
+        status: TripStatus.confirmed,
+        startedAt: DateTime(2026, 7, 9, 8),
+        endedAt: DateTime(2026, 7, 9, 9),
+      );
+      final third = await seedTrip(
+        status: TripStatus.confirmed,
+        startedAt: DateTime(2026, 7, 9, 12),
+        endedAt: DateTime(2026, 7, 9, 13),
+      );
+
+      final items = await inboxDao.watchHistoryTrips().first;
+      final ordinalById = {for (final i in items) i.id: i.sequenceNumber};
+      expect(ordinalById[first], 1);
+      expect(ordinalById[second], 2);
+      expect(ordinalById[third], 3);
+    });
+
+    test('ordinal counts trips OUTSIDE the status filter too', () async {
+      // An in-flight (pending) trip is oldest; a confirmed trip follows. The
+      // confirmed trip's ordinal must be 2 — the ranking spans all trips, not
+      // just the filtered set.
+      await seedTrip(
+        status: TripStatus.pending,
+        startedAt: DateTime(2026, 7, 9, 8),
+      );
+      final confirmed = await seedTrip(
+        status: TripStatus.confirmed,
+        startedAt: DateTime(2026, 7, 9, 10),
+      );
+
+      final items = await inboxDao.watchHistoryTrips().first;
+      final row = items.firstWhere((i) => i.id == confirmed);
+      expect(row.sequenceNumber, 2);
+    });
+
+    test('single-row lookup carries the ordinal', () async {
+      await seedTrip(
+        status: TripStatus.confirmed,
+        startedAt: DateTime(2026, 7, 9, 8),
+      );
+      final target = await seedTrip(
+        status: TripStatus.matched,
+        startedAt: DateTime(2026, 7, 9, 10),
+      );
+
+      final item = await inboxDao.getTripWithIntervalCount(target);
+      expect(item!.sequenceNumber, 2);
+    });
+  });
+
+  group('elevationGainM', () {
+    test('surfaces the stored elevation gain in list + single-row', () async {
+      final id = await seedTrip(
+        status: TripStatus.confirmed,
+        elevationGainM: 324.5,
+      );
+
+      final listItem =
+          (await inboxDao.watchHistoryTrips().first).single;
+      expect(listItem.elevationGainM, closeTo(324.5, 1e-9));
+
+      final single = await inboxDao.getTripWithIntervalCount(id);
+      expect(single!.elevationGainM, closeTo(324.5, 1e-9));
+    });
+
+    test('null elevation gain stays null', () async {
+      final id = await seedTrip(status: TripStatus.confirmed);
+      final single = await inboxDao.getTripWithIntervalCount(id);
+      expect(single!.elevationGainM, isNull);
     });
   });
 }

@@ -25,15 +25,18 @@ import 'package:auto_explore/features/map/presentation/providers/selected_trip_p
 import 'package:auto_explore/features/regions/presentation/providers/region_sheet_open_provider.dart';
 import 'package:auto_explore/features/trips/data/trip_place_lookup_providers.dart';
 import 'package:auto_explore/features/trips/domain/trip_list_item.dart';
+import 'package:auto_explore/features/trips/presentation/providers/trip_region_breakdown_provider.dart';
 import 'package:auto_explore/features/trips/presentation/widgets/debug_export_button.dart';
 import 'package:auto_explore/features/trips/presentation/widgets/trip_card.dart'
     show
         formatDistance,
         formatDuration,
+        formatElevationGain,
         formatSpeed,
         formatTripDateTime,
         placeNamesLabel,
         tripBounds;
+import 'package:auto_explore/features/trips/presentation/widgets/trip_region_pie.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -51,16 +54,13 @@ Future<void> showTripDetailSheet(
   TripListItem item,
 ) async {
   ref.read(regionSheetOpenProvider.notifier).isOpen = true;
-  // Size the sheet to roughly hug its content instead of a fixed screen
-  // fraction. The content (handle + title + 3 stat rows + 2 two-line endpoint
-  // rows + button) is ~460 dp tall; expressing that as a fraction of THIS
-  // device's height keeps the "Auf Karte anzeigen" button just above the
-  // bottom edge on every screen size, rather than leaving a big empty gap
-  // below it on tall phones (on-device feedback 2026-07-23). Clamped so it
-  // never collapses too small nor exceeds the drag ceiling.
-  const contentHeightDp = 460.0;
+  // Size the sheet to roughly hug its content. The content now includes the
+  // region breakdown (two stat rows + a 160 dp donut + a per-region legend), so
+  // the initial estimate is taller than the old stats-only sheet; it is still
+  // clamped and the sheet is draggable to 0.85 for long legends.
+  const contentHeightDp = 620.0;
   final screenHeight = MediaQuery.sizeOf(context).height;
-  final initialSize = (contentHeightDp / screenHeight).clamp(0.35, 0.85);
+  final initialSize = (contentHeightDp / screenHeight).clamp(0.4, 0.85);
   try {
     await showModalBottomSheet<void>(
       context: context,
@@ -287,6 +287,12 @@ class _GlassDetailPanel extends ConsumerWidget {
                   valueStyle: theme.textTheme.bodyLarge,
                 ),
                 const SizedBox(height: 12),
+                _StatRow(
+                  label: 'Höhenmeter',
+                  value: formatElevationGain(item.elevationGainM),
+                  valueStyle: theme.textTheme.bodyLarge,
+                ),
+                const SizedBox(height: 12),
                 _EndpointRow(
                   label: 'Start',
                   time: formatTripDateTime(item.startedAt),
@@ -302,7 +308,9 @@ class _GlassDetailPanel extends ConsumerWidget {
                   lat: item.endLat,
                   lon: item.endLon,
                 ),
-                const SizedBox(height: 32),
+                const SizedBox(height: 24),
+                _RegionBreakdownSection(item: item),
+                const SizedBox(height: 24),
                 FilledButton.icon(
                   onPressed: onShowOnMap,
                   icon: const Icon(Icons.map_outlined),
@@ -461,6 +469,69 @@ class _StatRow extends StatelessWidget {
         ),
         Text(value, style: valueStyle ?? theme.textTheme.bodyLarge),
       ],
+    );
+  }
+}
+
+/// The per-trip region breakdown: a "Regionen" / "Neu erschlossen" stat pair
+/// plus the km-per-region donut. Watches [tripRegionBreakdownProvider]; shows a
+/// quiet hint for trips with no matched road coverage, and nothing extra while
+/// the breakdown is still loading or errored (the core stats above suffice).
+class _RegionBreakdownSection extends ConsumerWidget {
+  const _RegionBreakdownSection({required this.item});
+
+  final TripListItem item;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+
+    // In-flight or fail-matched trips have no breakdown to show.
+    if (item.isInFlight || item.isFailMatched) {
+      return const SizedBox.shrink();
+    }
+
+    final breakdown = ref.watch(tripRegionBreakdownProvider(item.id));
+    return breakdown.when(
+      loading: () => const Padding(
+        padding: EdgeInsets.symmetric(vertical: 8),
+        child: Center(
+          child: SizedBox(
+            width: 20,
+            height: 20,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        ),
+      ),
+      error: (_, _) => const SizedBox.shrink(),
+      data: (data) {
+        if (data.isEmpty) return const SizedBox.shrink();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _StatRow(
+              label: 'Regionen',
+              value: data.regionCount.toString(),
+              valueStyle: theme.textTheme.bodyLarge,
+            ),
+            const SizedBox(height: 12),
+            _StatRow(
+              label: 'Neu erschlossen',
+              value: formatDistance(data.totalNewMeters),
+              valueStyle: theme.textTheme.bodyLarge,
+            ),
+            const SizedBox(height: 20),
+            Text(
+              'Kilometer pro Region',
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 16),
+            TripRegionPie(breakdown: data),
+          ],
+        );
+      },
     );
   }
 }

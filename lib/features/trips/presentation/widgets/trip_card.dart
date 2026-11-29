@@ -63,6 +63,19 @@ String formatSpeed(double? meters, int? seconds) {
   return '${kmh.round()} km/h';
 }
 
+/// e.g. "↑ 324 m" or "↑ 1.240 m" (dot thousands). Null-safe → "—". Cumulative
+/// elevation gain (total ascent); the ↑ arrow signals it is ascent-only, not a
+/// net start↔end difference.
+String formatElevationGain(double? meters) {
+  if (meters == null) return '—';
+  final whole = meters.round();
+  final grouped = whole.toString().replaceAllMapped(
+    RegExp(r'\B(?=(\d{3})+(?!\d))'),
+    (_) => '.',
+  );
+  return '↑ $grouped m';
+}
+
 /// Human-readable start→end place label from resolved place names. Loops
 /// collapse to a single name; nulls fall back to "Location".
 String placeNamesLabel(String? startName, String? endName) {

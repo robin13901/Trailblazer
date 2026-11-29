@@ -5,14 +5,16 @@ import 'package:auto_explore/features/map/presentation/providers/selected_trip_p
 import 'package:auto_explore/features/trips/data/trip_place_lookup_providers.dart';
 import 'package:auto_explore/features/trips/domain/trip_list_item.dart';
 import 'package:auto_explore/features/trips/domain/trip_place_lookup.dart';
+import 'package:auto_explore/features/trips/domain/trip_region_breakdown.dart';
 import 'package:auto_explore/features/trips/domain/trip_status.dart';
+import 'package:auto_explore/features/trips/presentation/providers/trip_region_breakdown_provider.dart';
 import 'package:auto_explore/features/trips/presentation/widgets/trip_detail_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
-TripListItem _item({int id = 7}) => TripListItem(
+TripListItem _item({int id = 7, double? elevationGainM}) => TripListItem(
   id: id,
   status: TripStatus.confirmed,
   startedAt: DateTime(2026, 7, 8, 14, 32),
@@ -24,6 +26,8 @@ TripListItem _item({int id = 7}) => TripListItem(
   endLat: 49.97,
   endLon: 9.15,
   intervalCount: 5,
+  sequenceNumber: 35,
+  elevationGainM: elevationGainM,
   bboxMinLat: 49.70,
   bboxMinLon: 9.15,
   bboxMaxLat: 49.97,
@@ -36,6 +40,28 @@ final _overrides = [
   tripPlacesProvider.overrideWith(
     (ref, coords) async =>
         const TripPlaces(startName: 'Miltenberg', endName: 'Aschaffenburg'),
+  ),
+  // Stub the region breakdown so the sheet does not reach the real DB-backed
+  // provider (asset load would hang the widget test — MEMORY shared-pump-helper).
+  tripRegionBreakdownProvider.overrideWith(
+    (ref, tripId) async => const TripRegionBreakdown(
+      shares: [
+        TripRegionShare(
+          regionId: '1',
+          adminLevel: 8,
+          name: 'Miltenberg',
+          drivenMeters: 18000,
+          newMeters: 12000,
+        ),
+        TripRegionShare(
+          regionId: '2',
+          adminLevel: 8,
+          name: 'Aschaffenburg',
+          drivenMeters: 10000,
+          newMeters: 4000,
+        ),
+      ],
+    ),
   ),
 ];
 
@@ -111,5 +137,38 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(container.read(selectedTripProvider), 42);
+  });
+
+  testWidgets('shows cumulative elevation gain with ↑ prefix', (tester) async {
+    await _openSheet(tester, _item(elevationGainM: 324));
+
+    expect(find.text('Höhenmeter'), findsOneWidget);
+    expect(find.text('↑ 324 m'), findsOneWidget);
+  });
+
+  testWidgets('shows "—" when elevation gain is unknown', (tester) async {
+    await _openSheet(tester, _item());
+
+    expect(find.text('Höhenmeter'), findsOneWidget);
+    expect(find.text('—'), findsWidgets);
+  });
+
+  testWidgets('shows region breakdown: count, new km, and legend', (
+    tester,
+  ) async {
+    await _openSheet(tester, _item());
+
+    await tester.scrollUntilVisible(find.text('Regionen'), 120);
+    expect(find.text('Regionen'), findsOneWidget);
+    expect(find.text('2'), findsOneWidget); // two regions in the stub
+
+    await tester.scrollUntilVisible(find.text('Neu erschlossen'), 120);
+    expect(find.text('Neu erschlossen'), findsOneWidget);
+    // 12000 + 4000 = 16000 m → "16,0 km".
+    expect(find.text('16,0 km'), findsOneWidget);
+
+    // Donut + legend render the region names.
+    await tester.scrollUntilVisible(find.text('Kilometer pro Region'), 120);
+    expect(find.text('Kilometer pro Region'), findsOneWidget);
   });
 }

@@ -35,6 +35,10 @@ class TripsInboxDao extends DatabaseAccessor<AppDatabase> {
   /// names.
   String _listQuery(String statusPlaceholders) =>
       '''
+WITH trip_ordinals AS (
+  SELECT id, ROW_NUMBER() OVER (ORDER BY started_at ASC, id ASC) AS ordinal
+  FROM trips
+)
 SELECT
   t.id                AS id,
   t.status            AS status,
@@ -42,10 +46,12 @@ SELECT
   t.ended_at          AS ended_at,
   t.distance_meters   AS distance_meters,
   t.duration_seconds  AS duration_seconds,
+  t.elevation_gain_m  AS elevation_gain_m,
   t.bbox_min_lat      AS bbox_min_lat,
   t.bbox_min_lon      AS bbox_min_lon,
   t.bbox_max_lat      AS bbox_max_lat,
   t.bbox_max_lon      AS bbox_max_lon,
+  (SELECT ordinal FROM trip_ordinals WHERE trip_ordinals.id = t.id) AS ordinal,
   COALESCE(t.start_lat, (SELECT lat FROM trip_points WHERE trip_id = t.id ORDER BY seq ASC  LIMIT 1)) AS start_lat,
   COALESCE(t.start_lon, (SELECT lon FROM trip_points WHERE trip_id = t.id ORDER BY seq ASC  LIMIT 1)) AS start_lon,
   COALESCE(t.end_lat,   (SELECT lat FROM trip_points WHERE trip_id = t.id ORDER BY seq DESC LIMIT 1)) AS end_lat,
@@ -93,6 +99,10 @@ ORDER BY t.ended_at DESC''';
   Future<TripListItem?> getTripWithIntervalCount(int tripId) async {
     final rows = await customSelect(
       '''
+WITH trip_ordinals AS (
+  SELECT id, ROW_NUMBER() OVER (ORDER BY started_at ASC, id ASC) AS ordinal
+  FROM trips
+)
 SELECT
   t.id                AS id,
   t.status            AS status,
@@ -100,10 +110,12 @@ SELECT
   t.ended_at          AS ended_at,
   t.distance_meters   AS distance_meters,
   t.duration_seconds  AS duration_seconds,
+  t.elevation_gain_m  AS elevation_gain_m,
   t.bbox_min_lat      AS bbox_min_lat,
   t.bbox_min_lon      AS bbox_min_lon,
   t.bbox_max_lat      AS bbox_max_lat,
   t.bbox_max_lon      AS bbox_max_lon,
+  (SELECT ordinal FROM trip_ordinals WHERE trip_ordinals.id = t.id) AS ordinal,
   COALESCE(t.start_lat, (SELECT lat FROM trip_points WHERE trip_id = t.id ORDER BY seq ASC  LIMIT 1)) AS start_lat,
   COALESCE(t.start_lon, (SELECT lon FROM trip_points WHERE trip_id = t.id ORDER BY seq ASC  LIMIT 1)) AS start_lon,
   COALESCE(t.end_lat,   (SELECT lat FROM trip_points WHERE trip_id = t.id ORDER BY seq DESC LIMIT 1)) AS end_lat,
@@ -143,6 +155,8 @@ WHERE t.id = ?''',
       endLat: row.readNullable<double>('end_lat'),
       endLon: row.readNullable<double>('end_lon'),
       intervalCount: row.read<int>('interval_count'),
+      sequenceNumber: row.readNullable<int>('ordinal'),
+      elevationGainM: row.readNullable<double>('elevation_gain_m'),
       bboxMinLat: row.readNullable<double>('bbox_min_lat'),
       bboxMinLon: row.readNullable<double>('bbox_min_lon'),
       bboxMaxLat: row.readNullable<double>('bbox_max_lat'),

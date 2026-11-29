@@ -7,7 +7,9 @@ import 'package:auto_explore/features/matching/data/match_progress_provider.dart
 import 'package:auto_explore/features/trips/data/trip_place_lookup_providers.dart';
 import 'package:auto_explore/features/trips/domain/trip_list_item.dart';
 import 'package:auto_explore/features/trips/domain/trip_place_lookup.dart';
+import 'package:auto_explore/features/trips/domain/trip_region_breakdown.dart';
 import 'package:auto_explore/features/trips/domain/trip_status.dart';
+import 'package:auto_explore/features/trips/presentation/providers/trip_region_breakdown_provider.dart';
 import 'package:auto_explore/features/trips/presentation/widgets/history_row.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -17,6 +19,7 @@ TripListItem _item({
   required TripStatus status,
   int id = 3,
   int intervalCount = 5,
+  int? sequenceNumber,
 }) {
   return TripListItem(
     id: id,
@@ -30,6 +33,7 @@ TripListItem _item({
     endLat: 49.97,
     endLon: 9.15,
     intervalCount: intervalCount,
+    sequenceNumber: sequenceNumber,
   );
 }
 
@@ -39,6 +43,11 @@ final _overrides = [
   tripPlacesProvider.overrideWith(
     (ref, coords) async =>
         const TripPlaces(startName: 'Miltenberg', endName: 'Aschaffenburg'),
+  ),
+  // Stub so tapping the row (which opens the detail sheet) never reaches the
+  // real DB-backed breakdown provider — MEMORY shared-pump-helper.
+  tripRegionBreakdownProvider.overrideWith(
+    (ref, tripId) async => TripRegionBreakdown.empty,
   ),
 ];
 Future<void> _pumpRow(
@@ -157,5 +166,22 @@ void main() {
     // The sheet surfaces the stats (top of the sheet, above the fold).
     expect(find.text('Dauer'), findsOneWidget);
     expect(find.text('Ø-Tempo'), findsOneWidget);
+  });
+
+  testWidgets('renders the #N chronological ordinal when present', (
+    tester,
+  ) async {
+    await _pumpRow(
+      tester,
+      _item(status: TripStatus.confirmed, sequenceNumber: 35),
+    );
+    expect(find.text('#35'), findsOneWidget);
+  });
+
+  testWidgets('renders no ordinal marker when sequenceNumber is null', (
+    tester,
+  ) async {
+    await _pumpRow(tester, _item(status: TripStatus.confirmed));
+    expect(find.textContaining('#'), findsNothing);
   });
 }

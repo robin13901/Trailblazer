@@ -70,6 +70,10 @@ class TripsRepository {
       // later retention sweep of the points (v7). Best-effort: the close
       // itself already succeeded, so a backfill hiccup must not fail it.
       await _dao.backfillEndpoints(tripId);
+      // Compute + persist the trip's cumulative elevation gain now, while the
+      // raw points still exist (survives a later retention sweep, same posture
+      // as the endpoint backfill). Best-effort: a hiccup must not fail the close.
+      await _dao.backfillElevationGain(tripId);
       return const Ok(null);
       // Catches all throwables (Error + Exception) for DomainError.wrap.
       // ignore: avoid_catches_without_on_clauses

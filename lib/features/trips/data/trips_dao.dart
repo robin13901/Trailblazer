@@ -1,4 +1,5 @@
 import 'package:auto_explore/core/db/app_database.dart';
+import 'package:auto_explore/features/trips/domain/elevation.dart';
 import 'package:auto_explore/features/trips/domain/trip_status.dart';
 import 'package:auto_explore/features/trips/domain/trip_summary.dart';
 import 'package:drift/drift.dart';
@@ -85,6 +86,28 @@ WHERE id = ?1
     updates: {trips},
     updateKind: UpdateKind.update,
   );
+
+  /// Compute [tripId]'s cumulative elevation gain from its `trip_points`
+  /// altitudes and write it to `trips.elevation_gain_m`. Called right after
+  /// [closeTrip] (while the raw points still exist) so the value survives a
+  /// later raw-GPS retention sweep. No-op if the trip has no altitude samples
+  /// (the column stays null → UI shows "—").
+  ///
+  /// Uses [elevationGainMeters] so the deadband logic is identical to the
+  /// v10→v11 migration backfill over historical trips.
+  Future<void> backfillElevationGain(int tripId) async {
+    final points =
+        await (select(tripPoints)
+              ..where((p) => p.tripId.equals(tripId))
+              ..orderBy([(p) => OrderingTerm.asc(p.seq)]))
+            .get();
+    final altitudes = [for (final p in points) p.altitudeMeters];
+    if (!altitudes.any((a) => a != null)) return; // no altitude data → leave null
+    final gain = elevationGainMeters(altitudes);
+    await (update(trips)..where((t) => t.id.equals(tripId))).write(
+      TripsCompanion(elevationGainM: Value(gain)),
+    );
+  }
 
   /// Flip [tripId] to [TripStatus.pendingRoadData] — used by the 04-15 trip
   /// road-fetch coordinator after a trip stops but BEFORE the Overpass road

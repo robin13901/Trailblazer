@@ -15,6 +15,7 @@ import 'package:auto_explore/core/db/tables/pending_road_fetches_table.dart';
 import 'package:auto_explore/core/db/tables/trip_points_table.dart';
 import 'package:auto_explore/core/db/tables/trips_table.dart';
 import 'package:auto_explore/core/db/tables/way_region_attribution_table.dart';
+import 'package:auto_explore/features/trips/domain/elevation.dart';
 // TripStatus is referenced by the Drift-generated app_database.g.dart (part of
 // this library) — the type must be in scope for the part file to compile.
 import 'package:auto_explore/features/trips/domain/trip_status.dart';
@@ -63,7 +64,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor]) : super(executor ?? _openConnection());
 
   @override
-  int get schemaVersion => 10;
+  int get schemaVersion => 11;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -96,12 +97,16 @@ class AppDatabase extends _$AppDatabase {
         // actually targets v4+.
         await customStatement('DROP TABLE IF EXISTS bt_fingerprints');
         await customStatement('DROP TABLE IF EXISTS vehicles');
-        // `coveragePathJson` (added in the current Dart schema for v5) and the
-        // v7 endpoint columns (start/end lat/lon) do not exist on a v3 `trips`
-        // table, so declare them as new columns here — the rebuild creates them
-        // fresh (nullable, default null) instead of trying to SELECT them from
-        // the old table. The `from < 5` / `from < 7` blocks below then skip
-        // their addColumn steps for any path that ran this rebuild.
+        // `coveragePathJson` (added in the current Dart schema for v5), the
+        // v7 endpoint columns (start/end lat/lon) and the v11 `elevationGainM`
+        // column do not exist on a v3 `trips` table, so declare them as new
+        // columns here — the rebuild creates them fresh (nullable, default
+        // null) instead of trying to SELECT them from the old table. Drift
+        // builds the copy statement from the CURRENT Dart column set, so every
+        // current column that is NOT in the old table MUST appear here or the
+        // INSERT fails "no such column". The `from < 5` / `from < 7` /
+        // `from < 11` blocks below then skip their addColumn steps for any path
+        // that ran this rebuild.
         await m.alterTable(
           TableMigration(
             trips,
@@ -111,6 +116,7 @@ class AppDatabase extends _$AppDatabase {
               trips.startLon,
               trips.endLat,
               trips.endLon,
+              trips.elevationGainM,
             ],
           ),
         );
@@ -188,6 +194,25 @@ class AppDatabase extends _$AppDatabase {
         // match time and read directly by the resolver — no tiles, no network.
         await m.createTable(drivenWayGeometry);
       }
+      if (from < 11 && to >= 11) {
+        // v11 (2026-11-29): cumulative elevation gain per trip. Additive
+        // column; backfilled in Dart (NOT SQL) so the one-time pass over
+        // existing trips uses the EXACT same `elevationGainMeters` deadband
+        // logic as the live close-time computation — no divergent second
+        // implementation. Trips whose `trip_points` were already swept, or
+        // which have no altitude samples, stay null ("—" in the UI).
+        // Guarded `to >= 11` per the destructive-step convention (additive here).
+        //
+        // The column is only added here when the v4 `TableMigration` above did
+        // NOT already create it — i.e. only for a DB already at v4+ (`from >= 4`).
+        // A v3→v11 path rebuilt `trips` with `elevationGainM` as a newColumn, so
+        // re-adding it would fail "duplicate column". The backfill runs on every
+        // path.
+        if (from >= 4) {
+          await m.addColumn(trips, trips.elevationGainM);
+        }
+        await _backfillElevationGain();
+      }
     },
     beforeOpen: (details) async {
       // Enforce referential integrity — SQLite/Drift default is OFF.
@@ -199,5 +224,36 @@ class AppDatabase extends _$AppDatabase {
 
   static QueryExecutor _openConnection() {
     return driftDatabase(name: 'app_db');
+  }
+
+  /// One-time v10→v11 backfill: compute each existing trip's cumulative
+  /// elevation gain from its surviving `trip_points` altitudes and write it to
+  /// `trips.elevation_gain_m`. Uses [elevationGainMeters] so the deadband logic
+  /// matches the live close-time path exactly. Trips with no altitude samples
+  /// (points swept, or never had altitude) keep a null gain.
+  ///
+  /// Runs inside the migration transaction. Streams points ordered by
+  /// `(trip_id, seq)` and folds each trip in Dart — memory stays bounded to one
+  /// trip's altitude list at a time.
+  Future<void> _backfillElevationGain() async {
+    final rows = await customSelect(
+      'SELECT trip_id, altitude_meters FROM trip_points '
+      'WHERE altitude_meters IS NOT NULL ORDER BY trip_id, seq',
+    ).get();
+
+    final altitudesByTrip = <int, List<double>>{};
+    for (final row in rows) {
+      final tripId = row.read<int>('trip_id');
+      final altitude = row.read<double>('altitude_meters');
+      altitudesByTrip.putIfAbsent(tripId, () => <double>[]).add(altitude);
+    }
+
+    for (final entry in altitudesByTrip.entries) {
+      final gain = elevationGainMeters(entry.value);
+      await customStatement(
+        'UPDATE trips SET elevation_gain_m = ? WHERE id = ?',
+        [gain, entry.key],
+      );
+    }
   }
 }

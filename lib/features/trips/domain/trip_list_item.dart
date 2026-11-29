@@ -28,6 +28,8 @@ class TripListItem {
     required this.endLat,
     required this.endLon,
     required this.intervalCount,
+    this.sequenceNumber,
+    this.elevationGainM,
     this.bboxMinLat,
     this.bboxMinLon,
     this.bboxMaxLat,
@@ -40,6 +42,15 @@ class TripListItem {
   final DateTime? endedAt;
   final double? distanceMeters;
   final int? durationSeconds;
+
+  /// 1-based chronological rank of this trip by `started_at` ascending over all
+  /// trips currently in the DB — "the Nth trip I've taken". Shown as `#N` in the
+  /// list. Null only for a single-row lookup that doesn't compute the rank.
+  final int? sequenceNumber;
+
+  /// Cumulative elevation gain (total ascent) in meters, or null when unknown
+  /// (no altitude samples, or points swept before the v11 backfill ran).
+  final double? elevationGainM;
 
   /// Derived from the first/last `trip_points` row by `seq`. Null for
   /// zero-point trips.
