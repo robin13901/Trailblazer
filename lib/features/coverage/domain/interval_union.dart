@@ -78,6 +78,47 @@ double drivenLengthMeters(Iterable<Interval> intervals) {
   return total;
 }
 
+/// Subtract the [subtrahend] intervals from the [minuend] intervals, returning
+/// the disjoint parts of [minuend] NOT covered by [subtrahend].
+///
+/// Both inputs are first unioned (so callers may pass raw, overlapping lists).
+/// The result is sorted by start ascending and disjoint. Used by the per-trip
+/// region breakdown (2026-11-29) to compute the "newly opened" meters of one
+/// trip — the stretches it drove that no OTHER trip had driven before: subtract
+/// the union of all other trips' intervals (on a given way) from this trip's.
+///
+/// Pure + isolate-safe. Returns an empty list when [minuend] is empty; returns
+/// the unioned [minuend] unchanged when [subtrahend] is empty.
+List<Interval> subtractIntervals(
+  Iterable<Interval> minuend,
+  Iterable<Interval> subtrahend,
+) {
+  final remaining = unionIntervals(minuend);
+  if (remaining.isEmpty) return const [];
+  final holes = unionIntervals(subtrahend);
+  if (holes.isEmpty) return remaining;
+
+  final out = <Interval>[];
+  for (final piece in remaining) {
+    var cursor = piece.startMeters;
+    for (final hole in holes) {
+      if (hole.endMeters <= cursor) continue; // hole entirely before cursor
+      if (hole.startMeters >= piece.endMeters) break; // holes are sorted
+      // Emit the gap before this hole, if any.
+      if (hole.startMeters > cursor) {
+        out.add(Interval(cursor, math.min(hole.startMeters, piece.endMeters)));
+      }
+      // Advance the cursor past the hole.
+      if (hole.endMeters > cursor) cursor = hole.endMeters;
+      if (cursor >= piece.endMeters) break;
+    }
+    if (cursor < piece.endMeters) {
+      out.add(Interval(cursor, piece.endMeters));
+    }
+  }
+  return out;
+}
+
 /// Length of the disjoint union of [intervals] that falls within the closed
 /// meter-range `[rangeStart, rangeEnd]`.
 ///

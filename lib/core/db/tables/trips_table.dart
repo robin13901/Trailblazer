@@ -50,4 +50,13 @@ class Trips extends Table {
   RealColumn get startLon => real().nullable()();
   RealColumn get endLat => real().nullable()();
   RealColumn get endLon => real().nullable()();
+
+  // v11 (2026-11-29): cumulative elevation gain (total ascent) of the trip in
+  // meters, summed from `trip_points.altitude_meters` at close time. Additive —
+  // every climb counts, descents are never subtracted (see
+  // `elevationGainMeters`). Persisted on the trip row so it survives raw-GPS
+  // retention deletion of `trip_points`. Nullable: null for trips closed before
+  // v11 whose points were already swept (migration backfills the rest), and for
+  // trips with no altitude samples. The detail sheet shows "—" when null.
+  RealColumn get elevationGainM => real().nullable()();
 }

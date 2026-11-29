@@ -73,6 +73,7 @@ class _HistoryRowState extends ConsumerState<HistoryRow> {
     return ListTile(
       onTap: () => showTripDetailSheet(context, ref, item),
       onLongPress: _confirmAndDelete,
+      leading: _TripOrdinal(sequenceNumber: item.sequenceNumber),
       title: _PlaceNames(item: item),
       subtitle: Text(
         '${formatTripDateTime(item.startedAt)} · '
@@ -174,6 +175,32 @@ class _StatusPill extends ConsumerWidget {
 
     // Confirmed (or any other non-flagged status) → no pill.
     return const SizedBox.shrink();
+  }
+}
+
+/// A dim, fixed-width `#N` marker for the row's leading slot — the trip's
+/// chronological ordinal ("the Nth trip I've taken"). Falls back to an empty
+/// box of the same width when the ordinal is unknown, so titles stay aligned.
+class _TripOrdinal extends StatelessWidget {
+  const _TripOrdinal({required this.sequenceNumber});
+
+  final int? sequenceNumber;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final text = sequenceNumber == null ? '' : '#$sequenceNumber';
+    return SizedBox(
+      width: 48,
+      child: Text(
+        text,
+        textAlign: TextAlign.center,
+        style: theme.textTheme.labelMedium?.copyWith(
+          color: theme.colorScheme.onSurface.withValues(alpha: 0.45),
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
+    );
   }
 }
 

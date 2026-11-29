@@ -13,7 +13,9 @@ import 'package:auto_explore/features/trips/data/trip_place_lookup_providers.dar
 import 'package:auto_explore/features/trips/data/trips_repository_inbox_extensions.dart';
 import 'package:auto_explore/features/trips/domain/trip_list_item.dart';
 import 'package:auto_explore/features/trips/domain/trip_place_lookup.dart';
+import 'package:auto_explore/features/trips/domain/trip_region_breakdown.dart';
 import 'package:auto_explore/features/trips/domain/trip_status.dart';
+import 'package:auto_explore/features/trips/presentation/providers/trip_region_breakdown_provider.dart';
 import 'package:auto_explore/features/trips/presentation/widgets/trip_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -129,6 +131,11 @@ void main() {
     thumbnailCacheProvider.overrideWith(() => cache),
     thumbnailRendererProvider.overrideWithValue(_NoopRenderer()),
     tripPlacesProvider.overrideWith((ref, coords) async => places),
+    // Stub so the detail sheet (opened on whole-card tap) does not reach the
+    // real DB-backed breakdown provider — MEMORY shared-pump-helper.
+    tripRegionBreakdownProvider.overrideWith(
+      (ref, tripId) async => TripRegionBreakdown.empty,
+    ),
   ];
 
   Future<void> pumpCard(
