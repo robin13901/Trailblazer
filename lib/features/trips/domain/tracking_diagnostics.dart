@@ -1,5 +1,6 @@
 // Immutable snapshot of every private observability field on TrackingService.
-// Consumed by the debug HUD (kDebugMode-only) at ~2 Hz.
+// Used as a test probe by the tracking regression tests (the debug HUD that
+// originally consumed it was removed 2026-12-09).
 //
 // Do NOT expose FGB or Drift types through this DTO — it must stay
 // domain-pure so the HUD can render on any platform without native deps.

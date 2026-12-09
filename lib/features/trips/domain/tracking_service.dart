@@ -16,6 +16,7 @@ import 'package:auto_explore/features/trips/domain/trip_fix_input.dart';
 import 'package:auto_explore/features/trips/domain/trip_point.dart';
 import 'package:auto_explore/features/trips/domain/trip_status.dart';
 import 'package:auto_explore/features/trips/domain/trip_summary.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:logging/logging.dart';
 
 /// Default ingestor factory — callers can override in tests.
@@ -126,7 +127,7 @@ class TrackingService {
   DateTime? _lastActivityAt;
 
   // Diagnostics counters — populated on every _onLocation outcome. Read-only
-  // via the [diagnostics] getter; consumed by the dev-only HUD (Plan 03-1-01).
+  // via the [diagnostics] getter (test probe; the HUD was removed 2026-12-09).
   // Live here (not on TripFixIngestor) to keep the ingestor pure — see
   // 03-1-RESEARCH §7.1.
   int _acceptCount = 0;
@@ -187,14 +188,13 @@ class TrackingService {
   /// Current state snapshot (synchronous read).
   TrackingState get currentState => _currentState;
 
-  /// Read-only diagnostics snapshot for the dev-only HUD.
+  /// Read-only observability snapshot (fix accept/reject counters, last
+  /// activity, current trip).
   ///
-  /// Constructs a fresh [TrackingDiagnostics] each call — no caching, no
-  /// stream. The HUD polls this via [Timer.periodic] at ~2 Hz.
-  ///
-  /// The `facadeCurrentState` field is intentionally `null` — the HUD reads
-  /// it directly via [BackgroundGeolocationFacade.currentState] since that
-  /// call is async. See 03-1-RESEARCH §7 for the full data-source map.
+  /// The user-facing diagnostics HUD/screen was removed 2026-12-09; the
+  /// snapshot stays as a test probe for the tracking regression tests.
+  /// Constructs a fresh [TrackingDiagnostics] each call — no caching.
+  @visibleForTesting
   TrackingDiagnostics get diagnostics {
     final st = _currentState;
     final currentTripId = st is TrackingRecording ? st.tripId : null;

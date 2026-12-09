@@ -4,7 +4,6 @@ import 'package:auto_explore/features/onboarding/presentation/onboarding_screen.
 import 'package:auto_explore/features/onboarding/presentation/splash_screen.dart';
 import 'package:auto_explore/features/regions/presentation/regions_screen.dart';
 import 'package:auto_explore/features/settings/presentation/settings_screen.dart';
-import 'package:auto_explore/features/settings/presentation/tracking_diagnostics_screen.dart';
 import 'package:auto_explore/features/trips/presentation/trips_screen.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
@@ -53,15 +52,6 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           key: state.pageKey,
           child: const SettingsScreen(),
         ),
-      ),
-      // Diagnostics route — registered in all builds (debug + release).
-      // Reachable in release only when the user has enabled the
-      // 'Show diagnostics HUD' toggle in Settings > Diagnostics (Plan 09-07).
-      // The kDebugMode gate is removed so the route is not tree-shaken out of
-      // release builds, but user access is guarded by the toggle visibility.
-      GoRoute(
-        path: '/settings/diagnostics',
-        builder: (context, state) => const TrackingDiagnosticsScreen(),
       ),
       // Dev-only REN-04 stress harness (Plan 07-07). Loads 50k synthetic ways
       // through the production coverage overlay and measures P90 frame time.

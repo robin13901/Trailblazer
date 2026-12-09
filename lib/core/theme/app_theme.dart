@@ -1,3 +1,4 @@
+import 'package:auto_explore/core/theme/liquid_glass_settings.dart';
 import 'package:flutter/material.dart';
 
 /// Flutter chrome themes. Colors mirror the map palettes so the
@@ -22,6 +23,10 @@ class AppTheme {
           surface: const Color(0xFFF2F1EF),
         ),
     scaffoldBackgroundColor: const Color(0xFFF2F1EF),
+    appBarTheme: _tintedAppBarTheme(
+      tint: LiquidGlassSettings.instance.lightGlassTint,
+      border: LiquidGlassSettings.instance.lightGlassBorder,
+    ),
     useMaterial3: true,
   );
 
@@ -36,6 +41,27 @@ class AppTheme {
           surface: const Color(0xFF0A1728),
         ),
     scaffoldBackgroundColor: const Color(0xFF0A1728),
+    appBarTheme: _tintedAppBarTheme(
+      tint: LiquidGlassSettings.instance.darkGlassTint,
+      border: LiquidGlassSettings.instance.darkGlassBorder,
+    ),
     useMaterial3: true,
+  );
+
+  /// App bars use the same tinted "glass" look as the floating pills: a
+  /// semi-transparent tint with a hairline bottom border.
+  ///
+  /// `scrolledUnderElevation: 0` + transparent `surfaceTintColor` disable
+  /// Material 3's scrolled-under recolouring (the bar used to turn grey as
+  /// soon as list content scrolled beneath it).
+  static AppBarTheme _tintedAppBarTheme({
+    required Color tint,
+    required Color border,
+  }) => AppBarTheme(
+    backgroundColor: tint,
+    surfaceTintColor: Colors.transparent,
+    elevation: 0,
+    scrolledUnderElevation: 0,
+    shape: Border(bottom: BorderSide(color: border, width: 0.5)),
   );
 }

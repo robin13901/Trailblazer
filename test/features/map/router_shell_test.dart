@@ -172,9 +172,8 @@ Future<void> pumpAppAtMapShell(WidgetTester tester) async {
         regionBrowserProvider.overrideWith(
           (ref) => Stream.value(const <RegionCoverage>[]),
         ),
-        // SettingsScreen (09-07) reads appDatabaseProvider (via
-        // tripsRepositoryProvider in RawGpsRetentionSection) — override with
-        // an in-memory DB so the screen can render without a real Drift file.
+        // In-memory DB so DB-backed providers (map chrome, settings) can
+        // render without a real Drift file.
         appDatabaseProvider.overrideWithValue(db),
         // tripsUnionBoundsProvider is a StreamProvider wrapping a Drift watch
         // query. With an in-memory DB now wired, the stream successfully opens

@@ -1,17 +1,18 @@
 // Trailblazer Phase 9, Plan 09-07:
 // Integration widget test for the assembled SettingsScreen.
 //
-// Verifies that all Phase 9 sections are wired together in a single screen:
-//   - Section headers: Data & Backup, Coverage, Permissions, Diagnostics, About
+// Verifies that all sections are wired together in a single screen:
+//   - Section headers: Data & Backup, Coverage, Permissions, About
 //   - The "Full settings arrive in Phase 10" placeholder is GONE
 //   - DataBackupSection tiles are present (09-05)
-//   - About shows 'Open-source licenses' (SET-09)
-//   - Diagnostics HUD SwitchListTile is present
+//   - Removed entries (2026-12-09) stay gone: OSS licenses, diagnostics HUD,
+//     raw-GPS retention picker
+//   - The app bar uses the tinted glass theme (no scrolled-under recolour)
 //
 // Strategy: InMemorySharedPreferencesAsync for appPrefsProvider (covers
-// RawGpsRetentionSection, DataManagementSection, CoverageColorSection,
-// and the HUD toggle). Platform-channel services are overridden with fakes.
+// CoverageColorSection). Platform-channel services are overridden with fakes.
 
+import 'package:auto_explore/core/theme/app_theme.dart';
 import 'package:auto_explore/features/onboarding/data/permission_service_provider.dart';
 import 'package:auto_explore/features/settings/data/backup_service_provider.dart';
 import 'package:auto_explore/features/settings/data/file_platform_provider.dart';
@@ -44,8 +45,10 @@ void main() {
           filePlatformProvider.overrideWithValue(FakeFilePlatform()),
           permissionServiceProvider.overrideWithValue(FakePermissionService()),
         ],
-        child: const MaterialApp(
-          home: SettingsScreen(),
+        child: MaterialApp(
+          theme: AppTheme.light,
+          darkTheme: AppTheme.dark,
+          home: const SettingsScreen(),
         ),
       ),
     );
@@ -69,11 +72,6 @@ void main() {
     testWidgets('renders Permissions section header', (tester) async {
       await pumpScreen(tester);
       expect(find.text('BERECHTIGUNGEN'), findsOneWidget);
-    });
-
-    testWidgets('renders Diagnostics section header', (tester) async {
-      await pumpScreen(tester);
-      expect(find.text('DIAGNOSE'), findsOneWidget);
     });
 
     testWidgets('renders About section header', (tester) async {
@@ -103,39 +101,45 @@ void main() {
       expect(find.text('Aus Backup wiederherstellen'), findsOneWidget);
     });
 
-    // ── About section (SET-09) ─────────────────────────────────────────────────
+    // ── Removed entries (2026-12-09) ─────────────────────────────────────────
 
-    testWidgets('Open-source licenses entry is present', (tester) async {
+    testWidgets('Open-source licenses entry is gone', (tester) async {
       await pumpScreen(tester);
-      expect(find.text('Open-Source-Lizenzen'), findsOneWidget);
+      expect(find.text('Open-Source-Lizenzen'), findsNothing);
     });
 
-    // ── Diagnostics HUD toggle ─────────────────────────────────────────────────
-
-    testWidgets('Diagnostics HUD SwitchListTile is present', (tester) async {
+    testWidgets('diagnostics HUD toggle is gone', (tester) async {
       await pumpScreen(tester);
-      expect(find.text('Diagnose-HUD anzeigen'), findsOneWidget);
-      // The toggle itself — find the Switch widget.
-      expect(find.byType(Switch), findsOneWidget);
-    });
-
-    testWidgets('Tracking diagnostics tile is hidden when HUD toggle is OFF', (
-      tester,
-    ) async {
-      await pumpScreen(tester);
-      // Default state: HUD toggle OFF → diagnostics tile hidden.
+      expect(find.text('DIAGNOSE'), findsNothing);
+      expect(find.text('Diagnose-HUD anzeigen'), findsNothing);
       expect(find.text('Tracking-Diagnose'), findsNothing);
     });
 
-    testWidgets(
-      'Tracking diagnostics tile appears when HUD toggle is turned ON',
-      (tester) async {
-        await pumpScreen(tester);
-        // Toggle the switch ON.
-        await tester.tap(find.byType(Switch));
-        await tester.pumpAndSettle();
-        expect(find.text('Tracking-Diagnose'), findsOneWidget);
-      },
-    );
+    testWidgets('raw-GPS retention picker is gone', (tester) async {
+      await pumpScreen(tester);
+      expect(find.text('GPS-Rohdaten-Aufbewahrung'), findsNothing);
+    });
+
+    // ── About section ─────────────────────────────────────────────────────────
+
+    testWidgets('About shows the development version label', (tester) async {
+      await pumpScreen(tester);
+      // Tests run without --dart-define=APP_COMMIT_COUNT.
+      expect(find.text('Entwicklungsversion'), findsOneWidget);
+    });
+
+    // ── Tinted app bar ────────────────────────────────────────────────────────
+
+    testWidgets('app bar uses the tinted theme without scroll recolour', (
+      tester,
+    ) async {
+      await pumpScreen(tester);
+      final appBarTheme = Theme.of(
+        tester.element(find.byType(AppBar)),
+      ).appBarTheme;
+      expect(appBarTheme.scrolledUnderElevation, 0);
+      expect(appBarTheme.surfaceTintColor, Colors.transparent);
+      expect(appBarTheme.shape, isA<Border>());
+    });
   });
 }
