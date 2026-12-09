@@ -11,12 +11,8 @@
 //   - adminRegionLookupProvider → _FakeLookup (returns a known AdminRegion)
 //   - coverageCacheDaoProvider → real DAO backed by NativeDatabase.memory()
 //     seeded with one row for the test region's osmId.
-//
-// The test uses platformBlurEnabled = false to take the GlassPillFallback
-// path (headless renderer has no blur support).
 
 import 'package:auto_explore/core/db/app_database.dart';
-import 'package:auto_explore/core/theme/liquid_glass_settings.dart';
 import 'package:auto_explore/features/admin/data/admin_region.dart';
 import 'package:auto_explore/features/admin/data/admin_region_lookup.dart';
 import 'package:auto_explore/features/admin/data/admin_region_providers.dart';
@@ -160,14 +156,6 @@ Future<void> _pumpPillWithFakes(
 // ---------------------------------------------------------------------------
 
 void main() {
-  setUp(() {
-    LiquidGlassSettings.platformBlurEnabled = false;
-  });
-
-  tearDown(() {
-    LiquidGlassSettings.platformBlurEnabled = false;
-  });
-
   group('FocusAreaPill — tap wiring (08-06)', () {
     late AppDatabase db;
     late CoverageCacheDao dao;

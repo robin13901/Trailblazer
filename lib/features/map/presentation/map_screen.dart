@@ -109,7 +109,8 @@ class MapScreen extends ConsumerWidget {
     // the one-time startup recalc). Both banners occupy the same slot directly
     // below the focus pill. When either is active the dismiss chips must be
     // pushed further down to avoid overlapping the banner.
-    final bannerActive = ref.watch(undrivenFetchProgressProvider) != null ||
+    final bannerActive =
+        ref.watch(undrivenFetchProgressProvider) != null ||
         ref.watch(globalRecalcProgressProvider) != null;
     // Base top position for the dismiss-chip row: immediately below the focus
     // pill when idle, below the banner slot when a banner is showing.
@@ -338,7 +339,9 @@ class MapScreen extends ConsumerWidget {
               top: chipBaseTop,
               left: 0,
               right: 0,
-              child: const SafeArea(child: Center(child: RegionOutlineDismissChip())),
+              child: const SafeArea(
+                child: Center(child: RegionOutlineDismissChip()),
+              ),
             ),
 
             // Trip-path dismiss chip — sits at the SAME position as the region
@@ -347,9 +350,7 @@ class MapScreen extends ConsumerWidget {
             // two chips don't overlap; both can be visible at once (a trip line
             // and a region outline can be drawn together).
             Positioned(
-              top: outlineActive
-                  ? chipBaseTop + 40 + _chromeGap
-                  : chipBaseTop,
+              top: outlineActive ? chipBaseTop + 40 + _chromeGap : chipBaseTop,
               left: 0,
               right: 0,
               child: const SafeArea(
@@ -387,7 +388,6 @@ class MapScreen extends ConsumerWidget {
                       ? BottomNavShell(
                           currentIndex: currentIndex,
                           onTap: navigationShell!.goBranch,
-                          overMap: isMapTab,
                         )
                       : const _LocalBottomNav(),
                   showFab: isMapTab,

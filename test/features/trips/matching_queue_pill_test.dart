@@ -2,10 +2,8 @@
 // MatchingQueuePill — count-driven copy + Liquid Glass shell + hidden at zero.
 //
 // `inFlightCountProvider` is overridden with a fixed AsyncData value per test.
-// The G1 flag stays false (default) so the pill renders via GlassPillFallback,
-// keeping the test off the liquid_glass_renderer paint path.
+// The pill renders via the tinted GlassPillFallback.
 
-import 'package:auto_explore/core/theme/liquid_glass_settings.dart';
 import 'package:auto_explore/features/map/presentation/widgets/glass_pill.dart';
 import 'package:auto_explore/features/trips/presentation/providers/inbox_providers.dart';
 import 'package:auto_explore/features/trips/presentation/widgets/matching_queue_pill.dart';
@@ -28,10 +26,6 @@ Future<void> _pump(WidgetTester tester, int count) async {
 }
 
 void main() {
-  tearDown(() {
-    LiquidGlassSettings.platformBlurEnabled = false;
-  });
-
   testWidgets('count == 0 → collapses to SizedBox.shrink, no text', (
     tester,
   ) async {

@@ -1,23 +1,20 @@
 import 'package:auto_explore/core/theme/liquid_glass_settings.dart';
 import 'package:flutter/material.dart';
-import 'package:liquid_glass_renderer/liquid_glass_renderer.dart' as lg;
 
-/// Rounded glass "pill" container. Branches on the G1 gate flag:
+/// Rounded tinted "glass" pill: a semi-transparent tint with a hairline border
+/// and soft shadow ([GlassPillFallback]).
 ///
-///  - If the platform supports blur over the map view (per the
-///    Plan 02-01 spike), render a real `LiquidGlass` wrapped in a
-///    `LiquidGlassLayer`.
-///  - Otherwise render a semi-transparent tinted container with a hairline
-///    border — the documented G1 fallback (no BackdropFilter over map).
+/// 2026-12-09: the shader-based `liquid_glass_renderer` look was removed app-
+/// wide — every chrome element now uses this tinted style on all platforms so
+/// the Map / Trips / Regions tabs look identical.
 ///
-/// This widget is the shared primitive used by `BottomNavShell`,
-/// `FocusAreaPill`, and any other chrome elements that need a "pill" shape.
+/// Shared primitive used by `BottomNavShell`, `FocusAreaPill`, the matching
+/// queue pill, the sort menu and other chrome.
 class GlassPill extends StatelessWidget {
   const GlassPill({
     required this.child,
     this.padding = const EdgeInsets.symmetric(vertical: 12, horizontal: 20),
     this.borderRadius,
-    this.overMap = false,
     super.key,
   });
 
@@ -28,69 +25,23 @@ class GlassPill extends StatelessWidget {
   /// [LiquidGlassSettings.pillBorderRadius].
   final double? borderRadius;
 
-  /// Set `true` when this pill is layered directly over the MapLibre map.
-  ///
-  /// On Apple platforms the shader-based backdrop cannot sample the map's
-  /// PlatformView (it returns black — the "black box over the map" bug,
-  /// 2026-07-13), so over-map chrome falls back to the tinted look there.
-  /// Over an opaque Flutter surface (Trips/Regions) leave this `false` to keep
-  /// the full glass effect on every platform.
-  final bool overMap;
-
   @override
   Widget build(BuildContext context) {
     const settings = LiquidGlassSettings.instance;
-    final radius = borderRadius ?? settings.pillBorderRadius;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final tint = isDark ? settings.darkGlassTint : settings.lightGlassTint;
-    final border = isDark
-        ? settings.darkGlassBorder
-        : settings.lightGlassBorder;
-
-    // Real glass requires (a) the startup G1 flag AND (b) — when layered over
-    // the map — a platform whose backdrop can sample the MapLibre PlatformView.
-    final useGlass =
-        settings.platformSupportsBlurOverMap &&
-        (!overMap || settings.supportsBlurOverPlatformView);
-
-    if (useGlass) {
-      // Guard against 0-dim constraints. `liquid_glass_renderer` calls
-      // `Picture.toImageSync(w, h)` during paint; if either dim is 0 that
-      // throws "Invalid image dimensions" and crashes the app. 0-dim can
-      // happen transiently during layout churn — e.g. when a SnackBar
-      // animates in and briefly re-layouts our bottom Row's Flexible.
-      return LayoutBuilder(
-        builder: (context, constraints) {
-          if (constraints.maxWidth <= 0 || constraints.maxHeight <= 0) {
-            return const SizedBox.shrink();
-          }
-          return lg.LiquidGlassLayer(
-            settings: lg.LiquidGlassSettings(
-              thickness: settings.glassThickness,
-              blur: settings.glassBlurSigma,
-              saturation: settings.glassSaturation,
-            ),
-            child: lg.LiquidGlass(
-              shape: lg.LiquidRoundedSuperellipse(borderRadius: radius),
-              child: Padding(padding: padding, child: child),
-            ),
-          );
-        },
-      );
-    }
-
     return GlassPillFallback(
       padding: padding,
-      borderRadius: radius,
-      tint: tint,
-      borderColor: border,
+      borderRadius: borderRadius ?? settings.pillBorderRadius,
+      tint: isDark ? settings.darkGlassTint : settings.lightGlassTint,
+      borderColor: isDark
+          ? settings.darkGlassBorder
+          : settings.lightGlassBorder,
       child: child,
     );
   }
 }
 
-/// Fallback tinted pill used when [LiquidGlassSettings.platformSupportsBlurOverMap]
-/// is `false`.
+/// The tinted pill container rendered by [GlassPill].
 ///
 /// Exposed as a public class so that widget tests can find it in the tree
 /// without relying on private implementation types.

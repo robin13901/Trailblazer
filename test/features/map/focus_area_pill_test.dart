@@ -6,9 +6,8 @@
 //      → both texts render.
 //   2. With empty FocusPillState() (initial, no value) → placeholder texts
 //      'Standort' + '— %' render and the widget does NOT throw.
-//      Exercises the GlassPillFallback path (platformBlurEnabled = false).
+//      Renders via the tinted GlassPillFallback.
 
-import 'package:auto_explore/core/theme/liquid_glass_settings.dart';
 import 'package:auto_explore/features/coverage/domain/coverage_color_preset.dart';
 import 'package:auto_explore/features/coverage/presentation/coverage_preset_provider.dart';
 import 'package:auto_explore/features/map/presentation/widgets/focus_area_pill.dart';
@@ -64,15 +63,6 @@ class _FixedFocusPillNotifier extends FocusPillNotifier {
 // ---------------------------------------------------------------------------
 
 void main() {
-  // Force GlassPillFallback path: headless tests have no real renderer.
-  setUp(() {
-    LiquidGlassSettings.platformBlurEnabled = false;
-  });
-
-  tearDown(() {
-    LiquidGlassSettings.platformBlurEnabled = false;
-  });
-
   group('FocusAreaPill', () {
     testWidgets(
       '1. seeded state renders name + percentLabel',
@@ -108,7 +98,7 @@ void main() {
       (tester) async {
         await _pumpPill(tester, const FocusPillState());
 
-        // platformBlurEnabled = false → GlassPillFallback should be rendered.
+        // GlassPill always renders the tinted GlassPillFallback.
         expect(find.byType(GlassPillFallback), findsOneWidget);
       },
     );

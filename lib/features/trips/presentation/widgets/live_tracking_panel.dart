@@ -31,7 +31,6 @@ class LiveTrackingPanel extends ConsumerWidget {
             '${_formatElapsed(state.duration(now))} · $dist · $spd km/h';
 
         return GlassPill(
-          overMap: true,
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           child: Text(
             text,

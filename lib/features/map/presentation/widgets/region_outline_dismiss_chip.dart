@@ -4,7 +4,7 @@
 // RegionOutlineBridge to remove the outline layers.
 //
 // Hidden (renders nothing) when no outline is shown. Styled with GlassPill
-// (overMap: true) for visual consistency with the other map chrome.
+// for visual consistency with the other map chrome.
 
 import 'package:auto_explore/features/coverage/data/undriven_overlay_providers.dart';
 import 'package:auto_explore/features/map/presentation/providers/region_outline_provider.dart';
@@ -34,7 +34,6 @@ class RegionOutlineDismissChip extends ConsumerWidget {
           ref.read(undrivenOverlayControllerProvider.notifier).clear();
         },
         child: GlassPill(
-          overMap: true,
           padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 14),
           child: Row(
             mainAxisSize: MainAxisSize.min,

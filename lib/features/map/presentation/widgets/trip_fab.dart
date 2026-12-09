@@ -145,7 +145,6 @@ class _StartVariant extends StatelessWidget {
   Widget build(BuildContext context) {
     return const GlassCircle(
       size: 64,
-      overMap: true,
       child: Icon(Icons.fiber_manual_record, size: 30),
     );
   }
@@ -188,7 +187,6 @@ class _FinishingVariant extends StatelessWidget {
   Widget build(BuildContext context) {
     return const GlassCircle(
       size: 64,
-      overMap: true,
       child: SizedBox(
         width: 26,
         height: 26,

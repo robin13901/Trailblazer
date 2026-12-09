@@ -140,7 +140,6 @@ class _FocusAreaPillState extends ConsumerState<FocusAreaPill>
             );
           },
           child: GlassPill(
-            overMap: true,
             padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 18),
             child: Column(
               mainAxisSize: MainAxisSize.min,

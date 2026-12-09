@@ -27,7 +27,6 @@ class SettingsGlassButton extends StatelessWidget {
         onTap: onTap,
         child: const GlassCircle(
           size: 44,
-          overMap: true,
           child: Icon(Icons.settings_outlined, size: 20),
         ),
       ),

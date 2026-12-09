@@ -3,7 +3,6 @@ import 'dart:io' show Platform;
 import 'package:auto_explore/app.dart';
 import 'package:auto_explore/core/errors/domain_error.dart';
 import 'package:auto_explore/core/logging/app_logger.dart';
-import 'package:auto_explore/core/theme/liquid_glass_settings.dart';
 import 'package:auto_explore/features/map/data/last_known_location.dart';
 import 'package:auto_explore/features/map/data/tile_provider_config.dart';
 import 'package:auto_explore/features/map/presentation/providers/map_style_provider.dart';
@@ -33,12 +32,6 @@ const kMaptilerKey = String.fromEnvironment('MAPTILER_KEY');
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   setupLogging();
-
-  // G1 gate result — see docs/G1_SPIKE.md.
-  // Enabled on both Android (SM S921B, Impeller — device-verified) and iOS
-  // (not device-tested; liquid_glass_renderer is iOS-designed, low risk).
-  // Full over-platform-view re-verification pending at end of Plan 02-02.
-  LiquidGlassSettings.platformBlurEnabled = true;
 
   // Framework errors — build/layout/paint.
   FlutterError.onError = (details) {

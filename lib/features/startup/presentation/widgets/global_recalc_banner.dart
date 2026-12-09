@@ -62,7 +62,6 @@ class GlobalRecalcBanner extends ConsumerWidget {
       liveRegion: true,
       label: countLine != null ? '$label $countLine' : label,
       child: GlassPill(
-        overMap: true,
         padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 18),
         child: Column(
           mainAxisSize: MainAxisSize.min,

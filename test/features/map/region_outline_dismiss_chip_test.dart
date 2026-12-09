@@ -1,11 +1,7 @@
 // Trailblazer region-outline overlay:
 // Widget tests for RegionOutlineDismissChip — visible only while an outline is
 // shown; tapping it clears regionOutlineProvider.
-//
-// Uses the GlassPill fallback path (LiquidGlassSettings.platformBlurEnabled =
-// false) to avoid the shader render path in the headless test environment.
 
-import 'package:auto_explore/core/theme/liquid_glass_settings.dart';
 import 'package:auto_explore/features/admin/data/admin_region.dart';
 import 'package:auto_explore/features/map/presentation/providers/region_outline_provider.dart';
 import 'package:auto_explore/features/map/presentation/widgets/region_outline_dismiss_chip.dart';
@@ -40,13 +36,6 @@ ProviderContainer _container(WidgetTester tester) => ProviderScope.containerOf(
 );
 
 void main() {
-  setUp(() {
-    LiquidGlassSettings.platformBlurEnabled = false;
-  });
-  tearDown(() {
-    LiquidGlassSettings.platformBlurEnabled = false;
-  });
-
   group('RegionOutlineDismissChip', () {
     testWidgets('hidden (no text) when no outline is shown', (tester) async {
       await _pump(tester);

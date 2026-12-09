@@ -66,7 +66,6 @@ class AlignNorthButton extends ConsumerWidget {
         },
         child: GlassCircle(
           size: 44,
-          overMap: true,
           child: Transform.rotate(
             // Counter-rotate so the arrow tracks true north as the map
             // rotates. MapLibre bearing is in degrees; Transform expects

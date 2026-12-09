@@ -6,10 +6,7 @@
 //   3. recomputing (no count) → shows the coverage-rebuild text + indeterminate
 //      bar.
 //   4. recomputing(4, 10) → shows "… 4/10" text + determinate bar at 0.4.
-//
-// Forces the GlassPillFallback path (headless tests have no real renderer).
 
-import 'package:auto_explore/core/theme/liquid_glass_settings.dart';
 import 'package:auto_explore/features/coverage/domain/coverage_color_preset.dart';
 import 'package:auto_explore/features/coverage/presentation/coverage_preset_provider.dart';
 import 'package:auto_explore/features/map/presentation/widgets/glass_pill.dart';
@@ -50,14 +47,6 @@ Future<void> _pumpBanner(
 }
 
 void main() {
-  setUp(() {
-    LiquidGlassSettings.platformBlurEnabled = false;
-  });
-
-  tearDown(() {
-    LiquidGlassSettings.platformBlurEnabled = false;
-  });
-
   group('GlobalRecalcBanner', () {
     testWidgets('1. null state renders nothing', (tester) async {
       await _pumpBanner(tester, null);

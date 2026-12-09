@@ -4,7 +4,7 @@
 // TripPathBridge to remove the trip layers.
 //
 // Hidden (renders nothing) when no trip is shown. Styled with GlassPill
-// (overMap: true), mirroring RegionOutlineDismissChip.
+// mirroring RegionOutlineDismissChip.
 
 import 'package:auto_explore/features/map/presentation/providers/selected_trip_provider.dart';
 import 'package:auto_explore/features/map/presentation/widgets/glass_pill.dart';
@@ -29,7 +29,6 @@ class TripPathDismissChip extends ConsumerWidget {
       child: GestureDetector(
         onTap: () => ref.read(selectedTripProvider.notifier).clear(),
         child: GlassPill(
-          overMap: true,
           padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 14),
           child: Row(
             mainAxisSize: MainAxisSize.min,

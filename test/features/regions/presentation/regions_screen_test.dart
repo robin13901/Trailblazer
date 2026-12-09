@@ -10,9 +10,7 @@
 // Modal sheet is NOT opened (sheet coverage is separate; keep smoke test minimal).
 //
 // ProviderScope overrides: regionBrowserProvider returns a fixed list.
-// LiquidGlassSettings.platformBlurEnabled = false (no PlatformView in tests).
 
-import 'package:auto_explore/core/theme/liquid_glass_settings.dart';
 import 'package:auto_explore/features/regions/domain/region_coverage.dart';
 import 'package:auto_explore/features/regions/presentation/providers/region_browser_provider.dart';
 import 'package:auto_explore/features/regions/presentation/regions_screen.dart';
@@ -71,11 +69,6 @@ Widget _buildApp({required List<RegionCoverage> regions}) {
 // ---------------------------------------------------------------------------
 
 void main() {
-  setUpAll(() {
-    // Disable LiquidGlass blur — no PlatformView available in widget tests.
-    LiquidGlassSettings.platformBlurEnabled = false;
-  });
-
   testWidgets('renders region cards with name and percent label', (
     tester,
   ) async {
