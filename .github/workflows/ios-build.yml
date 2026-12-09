@@ -35,6 +35,10 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Full history: the app version is derived from the commit count
+          # (`git rev-list --count HEAD`), which a shallow clone reports as 1.
+          fetch-depth: 0
 
       - uses: subosito/flutter-action@v2
         with:
@@ -67,9 +71,15 @@ jobs:
         # Runner.app under build/ios/iphoneos/ — Sideloadly re-signs on install.
         env:
           CONFIGURATION: ${{ inputs.configuration }}
+        # The commit count doubles as build number and as the source of the
+        # in-app version label (lib/core/app_version.dart: 595 -> "5.9.5").
         run: |
           set -euo pipefail
+          COMMIT_COUNT=$(git rev-list --count HEAD)
+          echo "Building commit count $COMMIT_COUNT"
           flutter build ios --"$CONFIGURATION" --no-codesign \
+            --build-number="$COMMIT_COUNT" \
+            --dart-define=APP_COMMIT_COUNT="$COMMIT_COUNT" \
             --dart-define=MAPTILER_KEY=${{ secrets.MAPTILER_KEY }}
 
       - name: Package unsigned .ipa
