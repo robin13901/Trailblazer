@@ -57,11 +57,11 @@ void main() {
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
   });
 
-  testWidgets('does not use BackdropFilter (G1 fallback discipline)', (
+  testWidgets('is frosted (blurs the trip list scrolling beneath it)', (
     tester,
   ) async {
     await _pump(tester, 2);
 
-    expect(find.byType(BackdropFilter), findsNothing);
+    expect(find.byType(BackdropFilter), findsOneWidget);
   });
 }

@@ -1,3 +1,4 @@
+import 'package:auto_explore/core/theme/frosted_app_bar_background.dart';
 import 'package:auto_explore/features/settings/presentation/widgets/about_section.dart';
 import 'package:auto_explore/features/settings/presentation/widgets/api_keys_section.dart';
 import 'package:auto_explore/features/settings/presentation/widgets/coverage_color_section.dart';
@@ -20,8 +21,9 @@ import 'package:go_router/go_router.dart';
 /// This is a top-level route (`/settings`), NOT inside the shell.
 /// Reachable from the top-left settings glass button on the map screen.
 ///
-/// The app bar uses the tinted glass look from `AppTheme`; the body extends
-/// behind it so the list scrolls underneath (same as the floating pills).
+/// The app bar is frosted glass ([FrostedAppBarBackground]) with the theme's
+/// hairline border; the body extends behind it so the list scrolls underneath
+/// and is blurred there.
 ///
 /// The native MapLibre attribution button is pushed off-screen; MapTiler +
 /// OSM license terms are satisfied by exposing attribution here in a
@@ -36,7 +38,13 @@ class SettingsScreen extends StatelessWidget {
     final topInset = MediaQuery.paddingOf(context).top + kToolbarHeight;
     return Scaffold(
       extendBodyBehindAppBar: true,
-      appBar: AppBar(title: const Text('Einstellungen')),
+      // Frosted (blur + strong tint) so list text scrolling beneath the bar
+      // stays out of the way of the title.
+      appBar: AppBar(
+        title: const Text('Einstellungen'),
+        backgroundColor: Colors.transparent,
+        flexibleSpace: const FrostedAppBarBackground(),
+      ),
       body: ListView(
         padding: EdgeInsets.only(top: topInset),
         children: const [

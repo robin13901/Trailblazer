@@ -388,6 +388,7 @@ class MapScreen extends ConsumerWidget {
                       ? BottomNavShell(
                           currentIndex: currentIndex,
                           onTap: navigationShell!.goBranch,
+                          frosted: !isMapTab,
                         )
                       : const _LocalBottomNav(),
                   showFab: isMapTab,

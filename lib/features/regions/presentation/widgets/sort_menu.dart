@@ -80,6 +80,7 @@ class _SortMenuOverlay extends ConsumerWidget {
           child: SizedBox(
             width: 260,
             child: GlassPill(
+              frosted: true,
               borderRadius: 24,
               padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
               child: Material(

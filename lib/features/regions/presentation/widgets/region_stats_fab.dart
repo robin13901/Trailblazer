@@ -35,6 +35,7 @@ class RegionStatsFab extends ConsumerWidget {
         onTap: () => unawaited(showRegionStatsSheet(context, ref)),
         child: GlassCircle(
           size: 64,
+          frosted: true,
           child: Icon(Icons.leaderboard, size: 28, color: iconColor),
         ),
       ),

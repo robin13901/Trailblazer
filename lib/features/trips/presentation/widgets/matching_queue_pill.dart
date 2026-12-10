@@ -33,6 +33,7 @@ class MatchingQueuePill extends ConsumerWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       child: GlassPill(
+        frosted: true,
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         borderRadius: 999,
         child: Row(

@@ -24,7 +24,7 @@ class AppTheme {
         ),
     scaffoldBackgroundColor: const Color(0xFFF2F1EF),
     appBarTheme: _tintedAppBarTheme(
-      tint: LiquidGlassSettings.instance.lightGlassTint,
+      tint: LiquidGlassSettings.instance.lightFrostedTint,
       border: LiquidGlassSettings.instance.lightGlassBorder,
     ),
     useMaterial3: true,
@@ -42,14 +42,15 @@ class AppTheme {
         ),
     scaffoldBackgroundColor: const Color(0xFF0A1728),
     appBarTheme: _tintedAppBarTheme(
-      tint: LiquidGlassSettings.instance.darkGlassTint,
+      tint: LiquidGlassSettings.instance.darkFrostedTint,
       border: LiquidGlassSettings.instance.darkGlassBorder,
     ),
     useMaterial3: true,
   );
 
-  /// App bars use the same tinted "glass" look as the floating pills: a
-  /// semi-transparent tint with a hairline bottom border.
+  /// App bars use the frosted tint (same as list-tab chrome) with a hairline
+  /// bottom border. Screens whose body scrolls under the bar add the blur via
+  /// `FrostedAppBarBackground`.
   ///
   /// `scrolledUnderElevation: 0` + transparent `surfaceTintColor` disable
   /// Material 3's scrolled-under recolouring (the bar used to turn grey as

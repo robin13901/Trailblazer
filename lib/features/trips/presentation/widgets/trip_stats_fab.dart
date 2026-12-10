@@ -35,6 +35,7 @@ class TripStatsFab extends ConsumerWidget {
         onTap: () => unawaited(showTripStatsSheet(context, ref)),
         child: GlassCircle(
           size: 64,
+          frosted: true,
           child: Icon(Icons.bar_chart, size: 28, color: iconColor),
         ),
       ),

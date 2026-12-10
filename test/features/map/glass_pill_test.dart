@@ -67,6 +67,28 @@ void main() {
     });
   });
 
+  group('GlassPill — frosted variant (over scrolling lists)', () {
+    testWidgets('blurs the backdrop and uses the frosted tint', (
+      tester,
+    ) async {
+      await pumpGlass(
+        tester,
+        const GlassPill(frosted: true, child: Text('X')),
+        brightness: Brightness.dark,
+      );
+
+      expect(find.byType(BackdropFilter), findsOneWidget);
+      final fallback = tester.widget<GlassPillFallback>(
+        find.byType(GlassPillFallback),
+      );
+      expect(fallback.tint, LiquidGlassSettings.instance.darkFrostedTint);
+      expect(
+        fallback.blurSigma,
+        LiquidGlassSettings.instance.frostedBlurSigma,
+      );
+    });
+  });
+
   group('GlassCircle — always tinted', () {
     testWidgets('renders GlassCircleFallback', (tester) async {
       await pumpGlass(
@@ -84,6 +106,27 @@ void main() {
       );
 
       expect(find.byType(BackdropFilter), findsNothing);
+    });
+  });
+
+  group('GlassCircle — frosted variant', () {
+    testWidgets('blurs the backdrop and uses the frosted tint', (
+      tester,
+    ) async {
+      await pumpGlass(
+        tester,
+        const GlassCircle(
+          size: 64,
+          frosted: true,
+          child: Icon(Icons.bar_chart),
+        ),
+      );
+
+      expect(find.byType(BackdropFilter), findsOneWidget);
+      final fallback = tester.widget<GlassCircleFallback>(
+        find.byType(GlassCircleFallback),
+      );
+      expect(fallback.tint, LiquidGlassSettings.instance.lightFrostedTint);
     });
   });
 }

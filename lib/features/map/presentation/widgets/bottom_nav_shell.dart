@@ -27,6 +27,7 @@ class BottomNavShell extends StatelessWidget {
   const BottomNavShell({
     required this.currentIndex,
     required this.onTap,
+    this.frosted = false,
     super.key,
   });
 
@@ -35,6 +36,10 @@ class BottomNavShell extends StatelessWidget {
 
   /// Called when the user taps a tab item.
   final ValueChanged<int> onTap;
+
+  /// `true` on the Trips/Regions tabs: list text scrolls beneath the pill, so
+  /// it gets the frosted (blur + stronger tint) look. `false` over the map.
+  final bool frosted;
 
   static const _tabs = [
     _TabItem(icon: Icons.map_outlined, label: 'Karte'),
@@ -56,6 +61,7 @@ class BottomNavShell extends StatelessWidget {
       width: 240,
       height: 64,
       child: GlassPill(
+        frosted: frosted,
         // Stadium shape: radius ≥ height/2 → 999 renders as full stadium.
         borderRadius: 999,
         padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),

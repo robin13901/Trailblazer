@@ -17,4 +17,22 @@ class LiquidGlassSettings {
   Color get darkGlassTint => const Color(0x2A0A1728);
   Color get lightGlassBorder => const Color(0x59FFFFFF);
   Color get darkGlassBorder => const Color(0x40FFFFFF);
+
+  // ── Frosted variant (chrome over scrolling Flutter content) ──────────────
+  //
+  // Over the Trips/Regions lists and under the Settings app bar, text scrolls
+  // beneath the chrome, so the light tint above is not legible enough. There
+  // we add a BackdropFilter blur (works over Flutter surfaces on every
+  // platform — only the MapLibre PlatformView can't be sampled) and a much
+  // stronger tint in the app's background colour. The Map tab keeps the
+  // plain tinted look.
+
+  /// Gaussian blur sigma behind frosted chrome.
+  double get frostedBlurSigma => 16;
+
+  /// ~70 % of the light scaffold background (#F2F1EF).
+  Color get lightFrostedTint => const Color(0xB3F2F1EF);
+
+  /// ~70 % of the dark scaffold background (#0A1728).
+  Color get darkFrostedTint => const Color(0xB30A1728);
 }

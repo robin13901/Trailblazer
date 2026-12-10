@@ -141,5 +141,18 @@ void main() {
       expect(appBarTheme.surfaceTintColor, Colors.transparent);
       expect(appBarTheme.shape, isA<Border>());
     });
+
+    testWidgets('app bar is frosted (blurs the list scrolling beneath)', (
+      tester,
+    ) async {
+      await pumpScreen(tester);
+      expect(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.byType(BackdropFilter),
+        ),
+        findsOneWidget,
+      );
+    });
   });
 }
