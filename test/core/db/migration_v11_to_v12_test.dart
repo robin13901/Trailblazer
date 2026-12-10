@@ -4,6 +4,11 @@
 // way production data looks (matched trips with points, driven intervals,
 // coverage rows, the dead coverage_line_cache) and prove the upgrade keeps
 // every trip, point and interval while adding the vehicle schema.
+//
+// Validated against the CURRENT schema (13), not the frozen v12 snapshot: the
+// v12 step creates `vehicles` from the current Dart definition, whose
+// acquisition_date / initial_mileage became nullable in v13 — so a v11 DB
+// migrated in one go matches v13, not v12 (same pattern as the v3→v4 test).
 
 import 'package:auto_explore/core/db/app_database.dart';
 import 'package:drift_dev/api/migrations_native.dart';
@@ -21,15 +26,15 @@ void main() {
         final connection = await verifier.startAt(11);
         final db = AppDatabase(connection);
         addTearDown(db.close);
-        await verifier.migrateAndValidate(db, 12);
+        await verifier.migrateAndValidate(db, 13);
       },
     );
 
-    test('every v4..v10 database also upgrades cleanly to v12', () async {
+    test('every v4..v10 database also upgrades cleanly to current', () async {
       for (final fromVersion in [4, 5, 6, 7, 8, 9, 10]) {
         final connection = await verifier.startAt(fromVersion);
         final db = AppDatabase(connection);
-        await verifier.migrateAndValidate(db, 12);
+        await verifier.migrateAndValidate(db, 13);
         await db.close();
       }
     });
@@ -71,7 +76,7 @@ void main() {
 
       final db = AppDatabase(schema.newConnection());
       addTearDown(db.close);
-      await verifier.migrateAndValidate(db, 12);
+      await verifier.migrateAndValidate(db, 13);
 
       final trips = await db.select(db.trips).get();
       expect(trips, hasLength(3));
@@ -103,7 +108,7 @@ void main() {
       final connection = await verifier.startAt(11);
       final db = AppDatabase(connection);
       addTearDown(db.close);
-      await verifier.migrateAndValidate(db, 12);
+      await verifier.migrateAndValidate(db, 13);
 
       final indexes = await db
           .customSelect(

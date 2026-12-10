@@ -9,36 +9,26 @@
 
 import 'dart:async';
 
-import 'package:auto_explore/features/map/presentation/widgets/glass_circle.dart';
+import 'package:auto_explore/features/map/presentation/widgets/glass_action_button.dart';
 import 'package:auto_explore/features/trips/presentation/widgets/trip_stats_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// Glass-circle button that opens the [showTripStatsSheet] stats sheet.
 ///
-/// Mirrors the idle `TripFab` look (64 dp [GlassCircle]) so the Trips-tab
+/// Mirrors the idle `TripFab` look (64 dp glass circle) so the Trips-tab
 /// button is visually consistent with the Map-tab record button it replaces.
 class TripStatsFab extends ConsumerWidget {
   const TripStatsFab({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // Same grey as the unselected nav-tab items (bottom_nav_shell.dart) so the
-    // button icon reads as neutral chrome, not an active accent.
-    final iconColor = Theme.of(
-      context,
-    ).colorScheme.onSurface.withValues(alpha: 0.5);
-    return Semantics(
-      button: true,
+    // Same button + icon on Trips and Regions (user request 2026-12-10: the
+    // icons differed in visual size and were greyed out).
+    return GlassActionButton(
+      icon: Icons.bar_chart,
       label: 'Statistik anzeigen',
-      child: GestureDetector(
-        onTap: () => unawaited(showTripStatsSheet(context, ref)),
-        child: GlassCircle(
-          size: 64,
-          frosted: true,
-          child: Icon(Icons.bar_chart, size: 28, color: iconColor),
-        ),
-      ),
+      onTap: () => unawaited(showTripStatsSheet(context, ref)),
     );
   }
 }

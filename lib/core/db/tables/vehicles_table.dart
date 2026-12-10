@@ -26,11 +26,14 @@ class Vehicles extends Table {
   TextColumn get propulsionType =>
       text().map(const PropulsionTypeConverter())();
 
-  /// Acquisition date, packed as yyyyMMdd (OdoStat convention).
-  IntColumn get acquisitionDate => integer()();
+  /// Acquisition date, packed as yyyyMMdd (OdoStat convention). Optional
+  /// (v13): unknown for e.g. a family member's car whose odometer is only read
+  /// now and then.
+  IntColumn get acquisitionDate => integer().nullable()();
 
-  /// Odometer reading when the vehicle was acquired (km).
-  IntColumn get initialMileage => integer().withDefault(const Constant(0))();
+  /// Odometer reading when the vehicle was acquired (km). Optional (v13) —
+  /// without it, the first recorded odometer reading is the starting point.
+  IntColumn get initialMileage => integer().nullable()();
 
   /// Archived vehicles are read-only: still viewable, but no new trips or
   /// entries can be added.

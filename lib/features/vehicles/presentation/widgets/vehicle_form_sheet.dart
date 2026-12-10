@@ -8,8 +8,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-/// Bottom-sheet form to create or edit a vehicle (name, propulsion,
-/// acquisition date, start mileage). Pops with the saved vehicle id.
+/// Bottom-sheet form to create or edit a vehicle: name and propulsion are
+/// required; acquisition date and start mileage are optional (unknown for e.g.
+/// a family member's car). Pops with the saved vehicle id.
 class VehicleFormSheet extends ConsumerStatefulWidget {
   const VehicleFormSheet({this.existing, super.key});
 
@@ -29,7 +30,7 @@ class _VehicleFormSheetState extends ConsumerState<VehicleFormSheet> {
   late final TextEditingController _nameController;
   late final TextEditingController _mileageController;
   late PropulsionType _propulsionType;
-  late DateTime _acquisitionDate;
+  DateTime? _acquisitionDate;
   String? _saveError;
   bool _saving = false;
 
@@ -40,13 +41,15 @@ class _VehicleFormSheetState extends ConsumerState<VehicleFormSheet> {
     super.initState();
     final existing = widget.existing;
     _nameController = TextEditingController(text: existing?.name ?? '');
+    final initialMileage = existing?.initialMileage;
     _mileageController = TextEditingController(
-      text: existing == null ? '' : groupThousandsDe(existing.initialMileage),
+      text: initialMileage == null ? '' : groupThousandsDe(initialMileage),
     );
     _propulsionType = existing?.propulsionType ?? PropulsionType.petrol;
-    _acquisitionDate = existing == null
-        ? DateTime.now()
-        : unpackDate(existing.acquisitionDate);
+    final acquisitionDate = existing?.acquisitionDate;
+    _acquisitionDate = acquisitionDate == null
+        ? null
+        : unpackDate(acquisitionDate);
   }
 
   @override
@@ -67,7 +70,11 @@ class _VehicleFormSheetState extends ConsumerState<VehicleFormSheet> {
       );
       return;
     }
-    final initialMileage = parseKilometers(_mileageController.text) ?? 0;
+    final initialMileage = parseKilometers(_mileageController.text);
+    final acquisitionDate = _acquisitionDate;
+    final packedAcquisitionDate = acquisitionDate == null
+        ? null
+        : packDate(acquisitionDate);
     setState(() {
       _saving = true;
       _saveError = null;
@@ -81,7 +88,7 @@ class _VehicleFormSheetState extends ConsumerState<VehicleFormSheet> {
           VehiclesCompanion(
             name: Value(name),
             propulsionType: Value(_propulsionType),
-            acquisitionDate: Value(packDate(_acquisitionDate)),
+            acquisitionDate: Value(packedAcquisitionDate),
             initialMileage: Value(initialMileage),
           ),
         );
@@ -91,7 +98,7 @@ class _VehicleFormSheetState extends ConsumerState<VehicleFormSheet> {
           VehiclesCompanion.insert(
             name: name,
             propulsionType: _propulsionType,
-            acquisitionDate: packDate(_acquisitionDate),
+            acquisitionDate: Value(packedAcquisitionDate),
             initialMileage: Value(initialMileage),
           ),
         );
@@ -144,8 +151,8 @@ class _VehicleFormSheetState extends ConsumerState<VehicleFormSheet> {
                   setState(() => _propulsionType = selection.first),
             ),
             const SizedBox(height: 16),
-            EntryDateField(
-              label: 'Erwerbsdatum',
+            OptionalEntryDateField(
+              label: 'Erwerbsdatum (optional)',
               value: _acquisitionDate,
               onChanged: (date) => setState(() => _acquisitionDate = date),
             ),
@@ -158,7 +165,7 @@ class _VehicleFormSheetState extends ConsumerState<VehicleFormSheet> {
                 FilteringTextInputFormatter.allow(RegExp('[0-9.]')),
               ],
               decoration: const InputDecoration(
-                labelText: 'Kilometerstand bei Erwerb',
+                labelText: 'Kilometerstand bei Erwerb (optional)',
                 suffixText: 'km',
                 border: OutlineInputBorder(),
               ),

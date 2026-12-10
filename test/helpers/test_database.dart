@@ -30,7 +30,7 @@ Future<int> seedVehicle(
         VehiclesCompanion.insert(
           name: name,
           propulsionType: propulsionType,
-          acquisitionDate: 20240101,
+          acquisitionDate: const Value(20240101),
           isArchived: Value(archived),
           isActive: Value(active || hasActive == null),
         ),

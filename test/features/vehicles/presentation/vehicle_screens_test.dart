@@ -4,6 +4,7 @@
 import 'package:auto_explore/core/db/app_database.dart';
 import 'package:auto_explore/core/db/app_database_providers.dart';
 import 'package:auto_explore/core/errors/result.dart';
+import 'package:auto_explore/features/map/presentation/widgets/glass_action_button.dart';
 import 'package:auto_explore/features/regions/data/coverage_compute_providers.dart';
 import 'package:auto_explore/features/regions/data/coverage_compute_service.dart';
 import 'package:auto_explore/features/trips/domain/tracking_state.dart';
@@ -233,6 +234,63 @@ void main() {
       expect(vehicle.propulsionType, PropulsionType.diesel);
       expect(vehicle.isActive, isTrue, reason: 'first vehicle becomes active');
     });
+
+    dbTestWidgets('acquisition date and start mileage are optional', (
+      tester,
+    ) async {
+      await pumpScreen(tester, const VehiclesScreen());
+
+      await tester.tap(find.byKey(const Key('vehicle-feature-add')));
+      await settle(tester);
+      await tester.enterText(
+        find.byKey(const Key('vehicle-form-name')),
+        'Papas Auto',
+      );
+      await tester.tap(find.byKey(const Key('vehicle-form-save')));
+      await settle(tester);
+
+      final vehicle = (await dbWork(tester, dao.getAll)).single;
+      expect(vehicle.name, 'Papas Auto');
+      expect(vehicle.acquisitionDate, isNull);
+      expect(vehicle.initialMileage, isNull);
+      // The list shows no "seit …" for an unknown acquisition date.
+      expect(find.textContaining('seit'), findsNothing);
+    });
+
+    dbTestWidgets('editing can clear a known acquisition date', (
+      tester,
+    ) async {
+      final opelId = await dbWork(tester, () => seedVehicle(db, name: 'Opel'));
+      await pumpScreen(tester, const VehiclesScreen());
+
+      await tester.tap(find.byKey(Key('vehicle-tile-$opelId')));
+      await settle(tester);
+      await tester.tap(find.byKey(const Key('optional-date-clear')));
+      await settle(tester);
+      await tester.tap(find.byKey(const Key('vehicle-form-save')));
+      await settle(tester);
+
+      expect((await dbWork(tester, dao.getAll)).single.acquisitionDate, isNull);
+    });
+
+    dbTestWidgets(
+      'the add button is the round glass button with a white icon',
+      (
+        tester,
+      ) async {
+        await pumpScreen(tester, const VehiclesScreen());
+
+        final button = find.byKey(const Key('vehicle-feature-add'));
+        expect(tester.widget(button), isA<GlassActionButton>());
+        final icon = tester.widget<Icon>(
+          find.descendant(of: button, matching: find.byType(Icon)),
+        );
+        final context = tester.element(button);
+        expect(icon.color, Theme.of(context).colorScheme.onSurface);
+        expect(icon.size, kGlassActionIconSize);
+        expect(find.byType(FloatingActionButton), findsNothing);
+      },
+    );
 
     dbTestWidgets('the form rejects an empty and a duplicate name', (
       tester,

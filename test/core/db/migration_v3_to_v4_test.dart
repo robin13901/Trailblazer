@@ -8,7 +8,7 @@ void main() {
   final verifier = SchemaVerifier(GeneratedHelper());
 
   group('v3 → v4 migration (old Vehicles + Bluetooth removal)', () {
-    // Note: validates at the CURRENT schema version (12), not 4. The v4 step
+    // Note: validates at the CURRENT schema version (13), not 4. The v4 step
     // rebuilds `trips` via TableMigration from the current Dart definition,
     // which now includes later columns (`coverage_path_json` from v5, the v7
     // start/end endpoint columns, `elevation_gain_m` from v11 and the v12
@@ -21,7 +21,7 @@ void main() {
         final connection = await verifier.startAt(3);
         final db = AppDatabase(connection);
         addTearDown(db.close);
-        await verifier.migrateAndValidate(db, 12);
+        await verifier.migrateAndValidate(db, 13);
       },
     );
 
@@ -46,7 +46,7 @@ void main() {
         final db = AppDatabase(schema.newConnection());
         addTearDown(db.close);
 
-        await verifier.migrateAndValidate(db, 12);
+        await verifier.migrateAndValidate(db, 13);
 
         final rows = await db.customSelect('SELECT * FROM trips').get();
         expect(rows, hasLength(1));
@@ -68,7 +68,7 @@ void main() {
         final db = AppDatabase(connection);
         addTearDown(db.close);
 
-        await verifier.migrateAndValidate(db, 12);
+        await verifier.migrateAndValidate(db, 13);
 
         final tables = await db
             .customSelect(

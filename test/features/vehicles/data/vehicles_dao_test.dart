@@ -13,7 +13,7 @@ import '../../../helpers/test_database.dart';
 VehiclesCompanion _vehicle(String name) => VehiclesCompanion.insert(
   name: name,
   propulsionType: PropulsionType.petrol,
-  acquisitionDate: 20210204,
+  acquisitionDate: const Value(20210204),
 );
 
 void main() {

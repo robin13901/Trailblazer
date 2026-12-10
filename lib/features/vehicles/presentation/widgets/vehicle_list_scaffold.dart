@@ -1,5 +1,15 @@
 import 'package:auto_explore/core/theme/frosted_app_bar_background.dart';
+import 'package:auto_explore/features/map/presentation/widgets/glass_action_button.dart';
 import 'package:flutter/material.dart';
+
+/// Horizontal inset of the bottom chrome row (matches `_chromeGap` in
+/// map_screen.dart).
+const double kBottomChromeSideInset = 12;
+
+/// Bottom inset of the bottom chrome row: half of (safe-area bottom + 4 dp),
+/// exactly as `MapScreen` positions the nav pill / FAB row.
+double bottomChromeRowInset(BuildContext context) =>
+    (MediaQuery.viewPaddingOf(context).bottom + 4) / 2;
 
 /// Shared scaffold for the vehicle feature screens: the frosted app bar of the
 /// settings screen, the body scrolling beneath it, and an optional add FAB.
@@ -39,15 +49,25 @@ class VehicleListScaffold extends StatelessWidget {
                 ],
               ),
       ),
-      floatingActionButton: onAdd == null
-          ? null
-          : FloatingActionButton(
-              key: const Key('vehicle-feature-add'),
-              tooltip: addTooltip,
-              onPressed: onAdd,
-              child: const Icon(Icons.add),
+      // The add button is the same round glass button as the stats buttons on
+      // the Trips / Regions tabs, in the same bottom-right slot (12 dp from the
+      // edge, bottom inset like the map chrome row).
+      body: Stack(
+        children: [
+          Positioned.fill(child: body),
+          if (onAdd != null)
+            Positioned(
+              right: kBottomChromeSideInset,
+              bottom: bottomChromeRowInset(context),
+              child: GlassActionButton(
+                key: const Key('vehicle-feature-add'),
+                icon: Icons.add,
+                label: addTooltip ?? 'Hinzufügen',
+                onTap: onAdd,
+              ),
             ),
-      body: body,
+        ],
+      ),
     );
   }
 }

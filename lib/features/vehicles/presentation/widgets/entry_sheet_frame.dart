@@ -112,3 +112,54 @@ class EntryDateField extends StatelessWidget {
     );
   }
 }
+
+/// Optional date field: shows "—" when empty and offers a clear button.
+class OptionalEntryDateField extends StatelessWidget {
+  const OptionalEntryDateField({
+    required this.label,
+    required this.value,
+    required this.onChanged,
+    super.key,
+  });
+
+  final String label;
+  final DateTime? value;
+  final ValueChanged<DateTime?> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final date = value;
+    final text = date == null
+        ? '—'
+        : '${date.day.toString().padLeft(2, '0')}.'
+              '${date.month.toString().padLeft(2, '0')}.${date.year}';
+    return InkWell(
+      borderRadius: BorderRadius.circular(4),
+      onTap: () async {
+        final now = DateTime.now();
+        final picked = await showDatePicker(
+          context: context,
+          initialDate: date ?? now,
+          firstDate: DateTime(1950),
+          lastDate: now,
+        );
+        if (picked != null) onChanged(picked);
+      },
+      child: InputDecorator(
+        decoration: InputDecoration(
+          labelText: label,
+          border: const OutlineInputBorder(),
+          suffixIcon: date == null
+              ? const Icon(Icons.calendar_today_outlined)
+              : IconButton(
+                  key: const Key('optional-date-clear'),
+                  tooltip: 'Datum entfernen',
+                  icon: const Icon(Icons.clear),
+                  onPressed: () => onChanged(null),
+                ),
+        ),
+        child: Text(text),
+      ),
+    );
+  }
+}

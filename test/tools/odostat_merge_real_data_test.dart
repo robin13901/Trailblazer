@@ -30,6 +30,8 @@ import 'package:auto_explore/features/matching/data/way_candidate_source.dart';
 import 'package:auto_explore/features/matching/domain/way_candidate.dart';
 import 'package:auto_explore/features/regions/data/coverage_compute_service.dart';
 import 'package:auto_explore/features/regions/data/region_totals_lookup.dart';
+import 'package:auto_explore/features/settings/data/drift_backup_service.dart'
+    show kCurrentSchemaVersion;
 import 'package:auto_explore/features/trips/data/trips_dao.dart';
 import 'package:auto_explore/features/vehicles/data/odostat_import_service.dart';
 import 'package:auto_explore/features/vehicles/data/vehicles_dao.dart';
@@ -136,11 +138,11 @@ void main() {
     workDirectory.deleteSync(recursive: true);
   });
 
-  test('1. v11 → v12 keeps every trip, point and interval', () async {
+  test('1. v11 → current keeps every trip, point and interval', () async {
     final row = await db
         .customSelect('PRAGMA user_version')
         .getSingle(); // opening runs the migration
-    expect(row.data.values.first, 12);
+    expect(row.data.values.first, kCurrentSchemaVersion);
     for (final entry in oldCounts.entries) {
       final count = await db
           .customSelect('SELECT COUNT(*) AS c FROM ${entry.key}')

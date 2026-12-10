@@ -179,7 +179,7 @@ void main() {
           VehiclesCompanion.insert(
             name: 'Opel Astra',
             propulsionType: PropulsionType.petrol,
-            acquisitionDate: 20200101,
+            acquisitionDate: const Value(20200101),
           ).copyWith(odostatSourceId: const Value(99)),
         );
     final path = _writeOdoStatFixture(tempDirectory);

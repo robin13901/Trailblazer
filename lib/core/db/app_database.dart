@@ -77,7 +77,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor]) : super(executor ?? _openConnection());
 
   @override
-  int get schemaVersion => 12;
+  int get schemaVersion => 13;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -259,6 +259,18 @@ class AppDatabase extends _$AppDatabase {
         await customStatement('DROP TABLE IF EXISTS coverage_cache');
         await m.createTable(coverageCache);
         await customStatement('DROP TABLE IF EXISTS coverage_line_cache');
+      }
+      if (from < 13 && to >= 13) {
+        // v13 (2026-12-10): `vehicles.acquisition_date` and
+        // `vehicles.initial_mileage` become optional (unknown for cars whose
+        // odometer is only read occasionally). SQLite cannot drop NOT NULL in
+        // place, so the table is rebuilt; every row is copied unchanged.
+        // Only needed for a DB already at v12 — a v11-or-older DB gets the
+        // vehicles table created by the v12 block above from the CURRENT
+        // (already nullable) definition.
+        if (from >= 12) {
+          await m.alterTable(TableMigration(vehicles));
+        }
       }
     },
     beforeOpen: (details) async {

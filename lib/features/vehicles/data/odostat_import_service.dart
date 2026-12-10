@@ -264,7 +264,7 @@ class OdoStatImportService {
         VehiclesCompanion.insert(
           name: name,
           propulsionType: source.propulsionType,
-          acquisitionDate: source.acquisitionDate,
+          acquisitionDate: Value(source.acquisitionDate),
           initialMileage: Value(source.initialMileage),
           isArchived: Value(source.isArchived),
           sortOrder: Value(source.sortOrder),

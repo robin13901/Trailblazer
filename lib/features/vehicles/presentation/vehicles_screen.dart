@@ -107,9 +107,10 @@ class _VehicleTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colorScheme = Theme.of(context).colorScheme;
+    final acquisitionDate = vehicle.acquisitionDate;
     final details = [
       vehicle.propulsionType.label,
-      'seit ${formatPackedDate(vehicle.acquisitionDate)}',
+      if (acquisitionDate != null) 'seit ${formatPackedDate(acquisitionDate)}',
       if (vehicle.isArchived) 'archiviert',
     ].join(' · ');
     return ListTile(

@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:auto_explore/features/map/presentation/widgets/glass_circle.dart';
+import 'package:auto_explore/features/map/presentation/widgets/glass_action_button.dart';
 import 'package:auto_explore/features/map/presentation/widgets/glass_pill.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -67,25 +67,16 @@ class MoreButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Semantics(
+    return GlassActionButton(
+      key: const Key('more-button'),
+      icon: Icons.more_horiz,
       label: 'Mehr',
-      button: true,
-      child: GestureDetector(
-        key: const Key('more-button'),
-        onTap: () => showMorePane(
-          context,
-          bottomOffset: paneBottomOffset,
-          leftOffset: paneLeftOffset,
-          frosted: frosted,
-        ),
-        child: GlassCircle(
-          size: size,
-          frosted: frosted,
-          child: Icon(
-            Icons.more_horiz,
-            color: Theme.of(context).colorScheme.onSurface,
-          ),
-        ),
+      frosted: frosted,
+      onTap: () => showMorePane(
+        context,
+        bottomOffset: paneBottomOffset,
+        leftOffset: paneLeftOffset,
+        frosted: frosted,
       ),
     );
   }
