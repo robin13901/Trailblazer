@@ -13,6 +13,7 @@ import 'package:auto_explore/features/coverage/data/coverage_overlay_data.dart';
 import 'package:auto_explore/features/coverage/data/coverage_overlay_providers.dart';
 import 'package:auto_explore/features/map/presentation/widgets/trip_fab.dart';
 import 'package:auto_explore/features/trips/domain/tracking_state.dart';
+import 'package:auto_explore/features/trips/domain/trip_start_outcome.dart';
 import 'package:auto_explore/features/trips/presentation/providers/inbox_providers.dart';
 import 'package:auto_explore/features/trips/presentation/providers/tracking_state_provider.dart';
 import 'package:flutter/material.dart';
@@ -30,7 +31,7 @@ class _ControllableTrackingNotifier extends Notifier<TrackingState>
   TrackingState build() => _initial;
 
   @override
-  Future<void> startManual() async {}
+  Future<TripStartOutcome> startManual() async => TripStartOutcome.started;
 
   @override
   Future<void> stopActive() async {

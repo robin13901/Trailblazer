@@ -5,6 +5,10 @@ import 'package:auto_explore/features/onboarding/presentation/splash_screen.dart
 import 'package:auto_explore/features/regions/presentation/regions_screen.dart';
 import 'package:auto_explore/features/settings/presentation/settings_screen.dart';
 import 'package:auto_explore/features/trips/presentation/trips_screen.dart';
+import 'package:auto_explore/features/vehicles/presentation/odometer_screen.dart';
+import 'package:auto_explore/features/vehicles/presentation/refuels_screen.dart';
+import 'package:auto_explore/features/vehicles/presentation/vehicle_setup_screen.dart';
+import 'package:auto_explore/features/vehicles/presentation/vehicles_screen.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -21,6 +25,10 @@ import 'package:go_router/go_router.dart';
 ///   0: '/'         → MapScreen (base map + glass chrome)
 ///   1: '/trips'    → TripsScreen (stub, Phase 6)
 ///   2: '/regions'  → RegionsScreen (stub, Phase 8)
+///
+/// `/vehicle-setup` runs before the shell when no vehicle exists or trips have
+/// no vehicle yet (gated in SplashScreen). `/vehicles`, `/refuels` and
+/// `/odometer` are opened from the More pane left of the nav pill.
 ///
 /// `/settings` is a separate top-level route reachable from the top-left
 /// glass button on MapScreen. It is intentionally NOT a shell branch
@@ -51,6 +59,37 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         pageBuilder: (context, state) => NoTransitionPage(
           key: state.pageKey,
           child: const SettingsScreen(),
+        ),
+      ),
+      // Vehicles / OdoStat merge (2026-12-10): first-launch vehicle setup and
+      // the More-pane destinations. Top-level (above the shell) like
+      // /settings, with the same instant transition.
+      GoRoute(
+        path: '/vehicle-setup',
+        pageBuilder: (context, state) => NoTransitionPage(
+          key: state.pageKey,
+          child: const VehicleSetupScreen(),
+        ),
+      ),
+      GoRoute(
+        path: '/vehicles',
+        pageBuilder: (context, state) => NoTransitionPage(
+          key: state.pageKey,
+          child: const VehiclesScreen(),
+        ),
+      ),
+      GoRoute(
+        path: '/refuels',
+        pageBuilder: (context, state) => NoTransitionPage(
+          key: state.pageKey,
+          child: const RefuelsScreen(),
+        ),
+      ),
+      GoRoute(
+        path: '/odometer',
+        pageBuilder: (context, state) => NoTransitionPage(
+          key: state.pageKey,
+          child: const OdometerScreen(),
         ),
       ),
       // Dev-only REN-04 stress harness (Plan 07-07). Loads 50k synthetic ways

@@ -1,6 +1,23 @@
+import 'package:auto_explore/core/db/tables/vehicles_table.dart';
 import 'package:drift/drift.dart';
 
+/// Per-vehicle, per-region coverage aggregate (rebuilt in schema v12).
+///
+/// v12 (2026-12-10): coverage is per vehicle, so the key is
+/// `(vehicle_id, region_id)`. `driven_length_m` is that vehicle's driven road
+/// length inside the region; the totals (`total_length_m`,
+/// `real_total_length_m`) are vehicle-independent but duplicated per row so the
+/// region browser needs a single read. Deleting a vehicle cascades its rows.
+///
+/// `invalidation_gen`, `real_total_updated_at` and `real_total_progress_json`
+/// have had no readers since Plan 10-04 (bundled region totals). They are kept
+/// only so the historic v5/v6 migration steps still compile; nothing writes
+/// them.
+
 class CoverageCache extends Table {
+  IntColumn get vehicleId =>
+      integer().references(Vehicles, #id, onDelete: KeyAction.cascade)();
+
   TextColumn get regionId => text()(); // OSM relation ID as string
   RealColumn get drivenLengthM =>
       real().withDefault(const Constant<double>(0))();
@@ -31,5 +48,5 @@ class CoverageCache extends Table {
   TextColumn get realTotalProgressJson => text().nullable()();
 
   @override
-  Set<Column> get primaryKey => {regionId};
+  Set<Column> get primaryKey => {vehicleId, regionId};
 }

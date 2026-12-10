@@ -56,7 +56,7 @@ Future<void> _seedData(
   for (var i = 0; i < trips; i++) {
     final tripId = await tripsDao.openTrip(
       startedAt: DateTime(2026, 1, i + 1),
-      manuallyStarted: true,
+      manuallyStarted: true, vehicleId: null,
     );
     await tripsDao.appendPointsBatch(
       tripId,

@@ -12,10 +12,7 @@ import 'dart:typed_data';
 import 'package:auto_explore/core/db/app_database.dart';
 import 'package:auto_explore/core/db/daos/driven_way_intervals_dao.dart';
 import 'package:auto_explore/core/errors/result.dart';
-import 'package:auto_explore/features/admin/data/admin_region.dart';
-import 'package:auto_explore/features/admin/data/admin_region_lookup.dart';
 import 'package:auto_explore/features/coverage/data/coverage_cache_dao.dart';
-import 'package:auto_explore/features/coverage/data/coverage_invalidator.dart';
 import 'package:auto_explore/features/matching/data/tile_bbox_math.dart';
 import 'package:auto_explore/features/matching/data/way_candidate_source.dart';
 import 'package:auto_explore/features/matching/domain/way_candidate.dart';
@@ -61,34 +58,6 @@ class _NoopRenderer extends ThumbnailRenderer {
   }) async => Uint8List(0);
 }
 
-/// Trivial [CoverageInvalidator] fake — never exercised (discardTrip is
-/// overridden in [_RecordingInboxRepo]), just satisfies the constructor.
-class _NoopInvalidator implements CoverageInvalidator {
-  @override
-  Future<Result<int>> invalidateForTrip(int tripId) async => const Ok(0);
-  @override
-  Future<Result<int>> invalidateForTripDelete(int tripId) async => const Ok(0);
-  @override
-  Future<Result<int>> invalidateAll() async => const Ok(0);
-}
-
-/// Minimal fake AdminRegionLookup — always returns null (see extensions test).
-class _NullAdminRegionLookup implements AdminRegionLookup {
-  @override
-  Future<void> ensureLoaded() async {}
-  @override
-  Future<AdminRegion?> regionAt(double lat, double lon, int adminLevel) async =>
-      null;
-  @override
-  void invalidate() {}
-  @override
-  AdminRegion? regionByOsmId(int osmId) => null;
-  @override
-  int get regionCount => 0;
-  @override
-  int get bundleLoadCount => 0;
-}
-
 /// Minimal fake WayCandidateSource — always empty (see extensions test).
 class _EmptyWayCandidateSource implements WayCandidateSource {
   @override
@@ -129,7 +98,6 @@ class _NoopComputeService extends CoverageComputeService {
     : super(
         intervalsDao: DrivenWayIntervalsDao(db),
         waySource: _EmptyWayCandidateSource(),
-        regionLookup: _NullAdminRegionLookup(),
         cacheDao: CoverageCacheDao(db),
         tripsDao: TripsDao(db),
         totalsLookup: RegionTotalsLookup(),
@@ -143,7 +111,7 @@ class _NoopComputeService extends CoverageComputeService {
 }
 
 /// Records the trip id passed to [discardTrip] without touching the DB. The
-/// injected DAOs/invalidator/computeService are never invoked because
+/// injected DAOs/computeService are never invoked because
 /// discardTrip is overridden.
 class _RecordingInboxRepo extends TripsInboxRepository {
   _RecordingInboxRepo(AppDatabase db)
@@ -151,7 +119,6 @@ class _RecordingInboxRepo extends TripsInboxRepository {
         inboxDao: TripsInboxDao(db),
         tripsDao: TripsDao(db),
         intervalsDao: DrivenWayIntervalsDao(db),
-        invalidator: _NoopInvalidator(),
         computeService: _NoopComputeService(db),
       );
 

@@ -114,7 +114,7 @@ void main() {
         // threshold (>60 s, >100 m), simulating an app kill mid-drive.
         final seedResult = await repo.openTrip(
           startedAt: DateTime(2026, 1, 1, 12),
-          manuallyStarted: true,
+          manuallyStarted: true, vehicleId: null,
         );
         final seededTripId = seedResult.when(ok: (v) => v, err: (_) => -1);
         expect(seededTripId, isNot(-1));

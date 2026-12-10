@@ -11,6 +11,7 @@ import 'package:auto_explore/features/map/presentation/widgets/bottom_nav_shell.
 import 'package:auto_explore/features/map/presentation/widgets/focus_area_pill.dart';
 import 'package:auto_explore/features/map/presentation/widgets/live_trail_bridge.dart';
 import 'package:auto_explore/features/map/presentation/widgets/map_widget.dart';
+import 'package:auto_explore/features/map/presentation/widgets/more_pane.dart';
 import 'package:auto_explore/features/map/presentation/widgets/permission_denial_banner.dart';
 import 'package:auto_explore/features/map/presentation/widgets/recenter_button.dart';
 import 'package:auto_explore/features/map/presentation/widgets/region_outline_bridge.dart';
@@ -396,6 +397,11 @@ class MapScreen extends ConsumerWidget {
                   showStats: isRegionsTab,
                   showRecenter: isMapTab,
                   showPanel: isMapTab,
+                  // More pane opens just above the bottom row (row height =
+                  // FAB size), left-aligned with the More button.
+                  morePaneBottomOffset:
+                      navRowBottomPadding + _fabSize + _chromeGap,
+                  frostedChrome: !isMapTab,
                 ),
               ),
             ),
@@ -432,13 +438,14 @@ class _LocalBottomNavState extends State<_LocalBottomNav> {
 }
 
 /// Fixed-slot bottom chrome — live-panel (conditional), nav pill centered,
-/// FAB anchored to the right, recenter button directly above the FAB.
+/// More button on the left (opens the More pane: Fahrzeuge / Tanken /
+/// Kilometer), FAB anchored to the right, recenter button above the FAB.
 ///
 /// Three-row Column:
 ///
 ///   Row 0 (live panel row): [phantom L | gap | LIVE PANEL (centered) | gap | phantom R ]
 ///   Row 1 (recenter row):   [phantom L | gap | phantom center | gap | RECENTER slot ]
-///   Row 2 (main row):       [phantom L | gap |     PILL      | gap |   FAB slot   ]
+///   Row 2 (main row):       [  MORE    | gap |     PILL      | gap |   FAB slot   ]
 ///
 /// Both phantom-slot rows share IDENTICAL widths (`_fabSize`, flex, `_fabSize`)
 /// so the recenter and FAB are structurally guaranteed to have the same X range.
@@ -455,7 +462,15 @@ class _BottomChrome extends StatelessWidget {
     required this.showStats,
     required this.showRecenter,
     required this.showPanel,
+    required this.morePaneBottomOffset,
+    required this.frostedChrome,
   });
+
+  /// Bottom offset of the More pane (above the bottom row).
+  final double morePaneBottomOffset;
+
+  /// True over the Trips / Regions lists (frosted glass), false over the map.
+  final bool frostedChrome;
 
   final Widget navShell;
   final bool showFab;
@@ -494,10 +509,19 @@ class _BottomChrome extends StatelessWidget {
             ],
           ),
           const SizedBox(height: _chromeGap),
-          // Row 2: pill (centered) + FAB (right).
+          // Row 2: More button (left) + pill (centered) + FAB (right).
           Row(
             children: [
-              const SizedBox(width: _fabSize),
+              SizedBox(
+                width: _fabSize,
+                height: _fabSize,
+                child: MoreButton(
+                  size: _fabSize,
+                  paneBottomOffset: morePaneBottomOffset,
+                  paneLeftOffset: _chromeGap,
+                  frosted: frostedChrome,
+                ),
+              ),
               const SizedBox(width: _chromeGap),
               Expanded(child: Center(child: navShell)),
               const SizedBox(width: _chromeGap),

@@ -14,10 +14,15 @@ import 'package:auto_explore/features/trips/domain/trip_fix_batcher.dart';
 import 'package:auto_explore/features/trips/domain/trip_fix_ingestor.dart';
 import 'package:auto_explore/features/trips/domain/trip_fix_input.dart';
 import 'package:auto_explore/features/trips/domain/trip_point.dart';
+import 'package:auto_explore/features/trips/domain/trip_start_outcome.dart';
 import 'package:auto_explore/features/trips/domain/trip_status.dart';
 import 'package:auto_explore/features/trips/domain/trip_summary.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:logging/logging.dart';
+
+/// Resolves the vehicle a new trip is recorded for — the active vehicle, or
+/// null when none exists (schema v12).
+typedef RecordingVehicleResolver = Future<Vehicle?> Function();
 
 /// Default ingestor factory — callers can override in tests.
 TripFixIngestor _defaultIngestor() => TripFixIngestor();
@@ -58,7 +63,9 @@ class TrackingService {
     Duration notificationInterval = const Duration(seconds: 30),
     TripRoadFetchCoordinator? roadFetchCoordinator,
     LiveTilePrefetchService? tilePrefetch,
+    RecordingVehicleResolver? recordingVehicle,
   }) : _facade = facade,
+       _recordingVehicle = recordingVehicle,
        _repository = repository,
        _pointsSink = pointsSink,
        _ingestorFactory = ingestorFactory,
@@ -91,6 +98,11 @@ class TrackingService {
   /// pre-existing call sites keeps behaviour identical.
   final LiveTilePrefetchService? _tilePrefetch;
 
+  /// Resolves the vehicle new trips belong to (production: the active
+  /// vehicle). Null only in legacy tests that predate vehicles — those trips
+  /// are opened without a vehicle and the start is never refused.
+  final RecordingVehicleResolver? _recordingVehicle;
+
   final _log = Logger('tracking');
 
   // Stream state
@@ -104,6 +116,10 @@ class TrackingService {
 
   // Active trip state
   int? _currentTripId;
+
+  /// Vehicle of the recording trip. A mid-trip split (gap/resume) opens the
+  /// follow-up trip for the SAME vehicle — it never re-reads the active one.
+  int? _currentVehicleId;
   DateTime? _tripStartedAt;
   TripFixIngestor? _ingestor;
   TripFixBatcher? _batcher;
@@ -321,10 +337,23 @@ class TrackingService {
     await _closeWithSummary(trip.id, summary, autoStopped: false);
   }
 
-  /// Manual start (FAB tap). Opens a new recording trip with manuallyStarted=true.
-  /// No-op if already recording.
-  Future<void> startManual() async {
-    if (_currentState is TrackingRecording) return;
+  /// Manual start (FAB tap). Opens a new recording trip with manuallyStarted=true
+  /// for the active vehicle.
+  ///
+  /// Refused (before any GPS work) when no vehicle exists or the active one is
+  /// archived (read-only). No-op if already recording.
+  Future<TripStartOutcome> startManual() async {
+    if (_currentState is TrackingRecording) {
+      return TripStartOutcome.alreadyRecording;
+    }
+    int? vehicleId;
+    final resolveVehicle = _recordingVehicle;
+    if (resolveVehicle != null) {
+      final vehicle = await resolveVehicle();
+      if (vehicle == null) return TripStartOutcome.noVehicle;
+      if (vehicle.isArchived) return TripStartOutcome.vehicleArchived;
+      vehicleId = vehicle.id;
+    }
     // Initialise the facade on first tracking use so the FGB nag toast does
     // not fire on every cold start — only when the user first engages tracking.
     await _ensureFacadeReady();
@@ -336,10 +365,14 @@ class TrackingService {
     final result = await _repository.openTrip(
       startedAt: now,
       manuallyStarted: true,
+      vehicleId: vehicleId,
     );
+    var outcome = TripStartOutcome.failed;
     result.when(
       ok: (id) {
+        outcome = TripStartOutcome.started;
         _currentTripId = id;
+        _currentVehicleId = vehicleId;
         _tripStartedAt = now;
         _seq = 0;
         _lastAcceptedFix = null;
@@ -369,6 +402,7 @@ class TrackingService {
     } on Exception catch (e) {
       _log.warning('changePace(true) failed: $e');
     }
+    return outcome;
   }
 
   /// Universal stop (FAB stop). Flushes batcher, finalises summary,
@@ -598,6 +632,8 @@ class TrackingService {
     final openResult = await _repository.openTrip(
       startedAt: now,
       manuallyStarted: false,
+      // Inherit the split trip's vehicle (never re-read the active one).
+      vehicleId: _currentVehicleId,
     );
     openResult.when(
       ok: (newId) {
@@ -859,6 +895,7 @@ class TrackingService {
 
   void _clearActiveTrip() {
     _currentTripId = null;
+    _currentVehicleId = null;
     _tripStartedAt = null;
     _ingestor = null;
     _batcher = null;

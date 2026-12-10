@@ -15,8 +15,10 @@ import 'package:auto_explore/features/map/presentation/widgets/trip_fab.dart';
 import 'package:auto_explore/features/matching/data/matching_providers.dart';
 import 'package:auto_explore/features/trips/domain/live_fix_sample.dart';
 import 'package:auto_explore/features/trips/domain/tracking_state.dart';
+import 'package:auto_explore/features/trips/domain/trip_start_outcome.dart';
 import 'package:auto_explore/features/trips/presentation/providers/inbox_providers.dart';
 import 'package:auto_explore/features/trips/presentation/providers/tracking_state_provider.dart';
+import 'package:auto_explore/features/vehicles/data/vehicle_providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -52,6 +54,9 @@ Future<void> pumpMapScreen(WidgetTester tester) async {
           ),
         ),
         trackingStateProvider.overrideWith(_FakeTrackingNotifier.new),
+        // Schema v12: per-vehicle providers — stub the active vehicle so no
+        // DB-backed stream is opened under fake_async (pending-timer trap).
+        activeVehicleIdProvider.overrideWithValue(1),
         // CoverageOverlayBridge is now mounted in MapScreen. Override the
         // coverage data provider chain so this test does not need a real
         // database or Overpass network.
@@ -143,7 +148,10 @@ class _FakeTrackingNotifier extends Notifier<TrackingState>
   TrackingState build() => const TrackingIdle();
 
   @override
-  Future<void> startManual() async => startManualCalled++;
+  Future<TripStartOutcome> startManual() async {
+    startManualCalled++;
+    return TripStartOutcome.started;
+  }
 
   @override
   Future<void> stopActive() async => stopActiveCalled++;

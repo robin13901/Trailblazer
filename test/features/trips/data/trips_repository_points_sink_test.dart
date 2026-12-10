@@ -24,7 +24,7 @@ void main() {
     // Open a trip row so appendPoints has a valid FK target.
     final openResult = await repo.openTrip(
       startedAt: DateTime.utc(2026, 7, 5, 8),
-      manuallyStarted: true,
+      manuallyStarted: true, vehicleId: null,
     );
     tripId = openResult.when(ok: (v) => v, err: (_) => -1);
     expect(tripId, isNot(-1));

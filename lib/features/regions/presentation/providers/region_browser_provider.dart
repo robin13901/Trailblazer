@@ -20,6 +20,7 @@ import 'package:auto_explore/features/admin/data/admin_region_lookup.dart';
 import 'package:auto_explore/features/admin/data/admin_region_providers.dart';
 import 'package:auto_explore/features/coverage/data/coverage_providers.dart';
 import 'package:auto_explore/features/regions/domain/region_coverage.dart';
+import 'package:auto_explore/features/vehicles/data/vehicle_providers.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:meta/meta.dart';
 
@@ -137,7 +138,6 @@ List<RegionCoverage> _applySort(List<RegionCoverage> list, RegionSort sort) {
   return out;
 }
 
-
 // ---------------------------------------------------------------------------
 // Search query state
 // ---------------------------------------------------------------------------
@@ -176,8 +176,13 @@ final regionSearchQueryProvider = NotifierProvider<SearchQueryNotifier, String>(
 /// the Drift `.watch()` in its own StreamProvider (rather than `yield*`-ing it
 /// from an `async*` body) mirrors the proven `coveragePathsProvider` pattern
 /// and keeps the join provider below simple + synchronous per emit.
+///
+/// Scoped to the ACTIVE vehicle (schema v12) — switching vehicles swaps the
+/// list; no vehicle → empty.
 final _coverageRowsProvider = StreamProvider<List<CoverageCacheData>>((ref) {
-  return ref.watch(coverageCacheDaoProvider).watchAllWithCoverage();
+  final vehicleId = ref.watch(activeVehicleIdProvider);
+  if (vehicleId == null) return Stream.value(const <CoverageCacheData>[]);
+  return ref.watch(coverageCacheDaoProvider).watchAllWithCoverage(vehicleId);
 });
 
 /// StreamProvider that loads ALL regions with coverage > 0%, sorted by

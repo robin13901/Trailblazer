@@ -6,6 +6,7 @@ import 'package:auto_explore/features/onboarding/data/tracking_capability_provid
 import 'package:auto_explore/features/onboarding/data/tracking_capability_repository.dart';
 import 'package:auto_explore/features/onboarding/presentation/widgets/permission_rationale_page.dart';
 import 'package:auto_explore/features/trips/data/background_geolocation_facade_provider.dart';
+import 'package:auto_explore/features/vehicles/presentation/vehicle_setup_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -80,8 +81,10 @@ class _PermissionMotionNotificationPageState
     await ref.read(trackingCapabilityRepositoryProvider).save(capability);
     await ref.read(onboardingFlagRepositoryProvider).markDone();
 
+    // Schema v12: a fresh install has no vehicle yet → vehicle setup first.
+    final setupRequired = await isVehicleSetupRequired(ref);
     if (!mounted) return;
-    context.go('/');
+    context.go(setupRequired ? '/vehicle-setup' : '/');
   }
 
   @override

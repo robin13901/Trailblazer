@@ -18,7 +18,6 @@ import 'package:auto_explore/core/db/app_database_providers.dart';
 import 'package:auto_explore/core/db/daos/driven_way_intervals_dao.dart';
 import 'package:auto_explore/core/errors/domain_error.dart';
 import 'package:auto_explore/core/errors/result.dart';
-import 'package:auto_explore/features/admin/data/admin_region_lookup.dart';
 import 'package:auto_explore/features/coverage/data/coverage_cache_dao.dart';
 import 'package:auto_explore/features/map/presentation/providers/location_permission_provider.dart';
 import 'package:auto_explore/features/onboarding/data/permission_service_provider.dart';
@@ -64,7 +63,6 @@ class _ErrRecomputeService extends CoverageComputeService {
     : super(
         intervalsDao: DrivenWayIntervalsDao(db),
         waySource: FixtureWayCandidateSource(ways: const []),
-        regionLookup: AdminRegionLookup(),
         cacheDao: CoverageCacheDao(db),
         tripsDao: TripsDao(db),
         totalsLookup: RegionTotalsLookup(),

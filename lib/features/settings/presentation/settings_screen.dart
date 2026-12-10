@@ -4,6 +4,7 @@ import 'package:auto_explore/features/settings/presentation/widgets/api_keys_sec
 import 'package:auto_explore/features/settings/presentation/widgets/coverage_color_section.dart';
 import 'package:auto_explore/features/settings/presentation/widgets/data_backup_section.dart';
 import 'package:auto_explore/features/settings/presentation/widgets/permissions_section.dart';
+import 'package:auto_explore/features/vehicles/presentation/widgets/active_vehicle_section.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -11,7 +12,8 @@ import 'package:go_router/go_router.dart';
 /// Grouped Settings screen.
 ///
 /// Section order:
-///   1. Data & Backup  — DataBackupSection
+///   0. Vehicle        — ActiveVehicleSection (active vehicle + management)
+///   1. Data & Backup  — DataBackupSection (+ OdoStat import)
 ///   2. Coverage       — CoverageColorSection
 ///   3. API keys       — ApiKeysSection
 ///   4. Permissions    — PermissionsSection
@@ -48,7 +50,12 @@ class SettingsScreen extends StatelessWidget {
       body: ListView(
         padding: EdgeInsets.only(top: topInset),
         children: const [
+          // ── Vehicle ─────────────────────────────────────────────────────
+          _SectionHeader('Fahrzeug'),
+          ActiveVehicleSection(),
+
           // ── Data & Backup ───────────────────────────────────────────────
+          Divider(height: 1),
           _SectionHeader('Daten & Backup'),
           DataBackupSection(),
 

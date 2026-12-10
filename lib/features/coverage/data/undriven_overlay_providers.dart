@@ -15,6 +15,7 @@
 //
 // Plain Notifier — no @Riverpod codegen (STATE 01-01).
 
+import 'package:auto_explore/core/db/app_database.dart';
 import 'package:auto_explore/features/admin/data/admin_region.dart';
 import 'package:auto_explore/features/admin/data/admin_region_providers.dart';
 import 'package:auto_explore/features/coverage/data/coverage_overlay_data.dart';
@@ -24,6 +25,7 @@ import 'package:auto_explore/features/coverage/domain/interval_union.dart';
 import 'package:auto_explore/features/coverage/domain/undriven_ways.dart';
 import 'package:auto_explore/features/matching/data/matching_providers.dart';
 import 'package:auto_explore/features/matching/domain/way_candidate.dart';
+import 'package:auto_explore/features/vehicles/data/vehicle_providers.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:logging/logging.dart';
@@ -41,10 +43,16 @@ const int kUndrivenMinAdminLevel = 8;
 ///   - `AsyncData(empty)` — nothing shown (idle / cleared).
 ///   - `AsyncLoading()`   — fetching + computing (progress via the banner).
 ///   - `AsyncData(ways)`  — the undriven segments to paint.
-class UndrivenOverlayController extends Notifier<AsyncValue<CoverageOverlayData>> {
+class UndrivenOverlayController
+    extends Notifier<AsyncValue<CoverageOverlayData>> {
   @override
-  AsyncValue<CoverageOverlayData> build() =>
-      const AsyncData(CoverageOverlayData.empty);
+  AsyncValue<CoverageOverlayData> build() {
+    // Undriven = "not driven with the ACTIVE vehicle" (schema v12). Watching
+    // the id rebuilds (= clears) the overlay when the vehicle switches, so a
+    // stale other-vehicle overlay is never left on the map.
+    ref.watch(activeVehicleIdProvider);
+    return const AsyncData(CoverageOverlayData.empty);
+  }
 
   /// Fetch + compute the undriven ways inside the region with [osmId] and
   /// expose them. No-op (clears) when the region is unknown or coarser than
@@ -96,8 +104,14 @@ class UndrivenOverlayController extends Notifier<AsyncValue<CoverageOverlayData>
     );
     if (ways.isEmpty) return CoverageOverlayData.empty;
 
-    // Driven intervals grouped per way (all trips).
-    final rows = await ref.read(drivenWayIntervalsDaoProvider).getAllIntervals();
+    // Driven intervals of the ACTIVE vehicle, grouped per way. No vehicle →
+    // nothing is driven, so every road counts as undriven.
+    final vehicleId = ref.read(activeVehicleIdProvider);
+    final rows = vehicleId == null
+        ? const <DrivenWayInterval>[]
+        : await ref
+              .read(drivenWayIntervalsDaoProvider)
+              .getIntervalsForVehicle(vehicleId);
     final drivenByWayId = <int, List<Interval>>{};
     for (final r in rows) {
       (drivenByWayId[r.wayId] ??= <Interval>[]).add(

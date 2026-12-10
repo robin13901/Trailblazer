@@ -20,6 +20,7 @@ import 'package:auto_explore/features/trips/domain/trip_list_item.dart';
 import 'package:auto_explore/features/trips/domain/trip_status.dart';
 import 'package:auto_explore/features/trips/presentation/providers/trip_path_data_provider.dart';
 import 'package:auto_explore/features/trips/presentation/widgets/trip_overlay_layers.dart';
+import 'package:auto_explore/features/vehicles/data/vehicle_providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -113,6 +114,9 @@ Future<_FakeTripOverlayApplier> _pump(
     ProviderScope(
       overrides: [
         tripOverlayApplierProvider.overrideWithValue(fake),
+        // Schema v12: per-vehicle providers — stub the active vehicle so no
+        // DB-backed stream is opened under fake_async (pending-timer trap).
+        activeVehicleIdProvider.overrideWithValue(1),
         mapControllerProvider.overrideWith(_NullMapControllerNotifier.new),
         tripDetailDataProvider(
           tripId,

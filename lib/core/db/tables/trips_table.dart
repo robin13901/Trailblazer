@@ -1,4 +1,5 @@
 import 'package:auto_explore/core/db/converters/trip_status_converter.dart';
+import 'package:auto_explore/core/db/tables/vehicles_table.dart';
 import 'package:drift/drift.dart';
 
 class Trips extends Table {
@@ -59,4 +60,19 @@ class Trips extends Table {
   // v11 whose points were already swept (migration backfills the rest), and for
   // trips with no altitude samples. The detail sheet shows "—" when null.
   RealColumn get elevationGainM => real().nullable()();
+
+  // v12 (2026-12-10): the vehicle this trip was driven with. Coverage, region
+  // stats and the per-vehicle trip number all scope by it; deleting the vehicle
+  // cascades to its trips (and from there to trip_points / pending fetches).
+  //
+  // Nullable at the DATABASE level only so the v11→v12 migration can keep the
+  // existing trips until the user picks (or imports) the vehicle they belong to
+  // in the first-launch vehicle setup. The app invariant "every trip has a
+  // vehicle" is enforced by that setup gate and by `TripsDao.openTrip`, which
+  // requires a vehicle id.
+  IntColumn get vehicleId => integer().nullable().references(
+    Vehicles,
+    #id,
+    onDelete: KeyAction.cascade,
+  )();
 }

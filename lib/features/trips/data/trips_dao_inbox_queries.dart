@@ -27,7 +27,9 @@ class TripsInboxDao extends DatabaseAccessor<AppDatabase> {
       attachedDatabase.drivenWayIntervals;
 
   /// Shared SELECT — trip columns + derived start/end coords + interval
-  /// count. `:statuses` placeholder is expanded by the caller.
+  /// count. `:statuses` placeholder is expanded by the caller; the LAST
+  /// variable is the vehicle id (schema v12: lists are per vehicle and the
+  /// trip number `#N` counts per vehicle — `PARTITION BY vehicle_id`).
   ///
   /// Start/end coords prefer the denormalized `trips` columns (v7), falling
   /// back to the live first/last `trip_points` subquery for rows not yet
@@ -36,7 +38,9 @@ class TripsInboxDao extends DatabaseAccessor<AppDatabase> {
   String _listQuery(String statusPlaceholders) =>
       '''
 WITH trip_ordinals AS (
-  SELECT id, ROW_NUMBER() OVER (ORDER BY started_at ASC, id ASC) AS ordinal
+  SELECT id, ROW_NUMBER() OVER (
+    PARTITION BY vehicle_id ORDER BY started_at ASC, id ASC
+  ) AS ordinal
   FROM trips
 )
 SELECT
@@ -58,31 +62,33 @@ SELECT
   COALESCE(t.end_lon,   (SELECT lon FROM trip_points WHERE trip_id = t.id ORDER BY seq DESC LIMIT 1)) AS end_lon,
   (SELECT COUNT(*) FROM driven_way_intervals WHERE trip_id = t.id) AS interval_count
 FROM trips t
-WHERE t.status IN ($statusPlaceholders)
+WHERE t.status IN ($statusPlaceholders) AND t.vehicle_id = ?
 ORDER BY t.ended_at DESC''';
 
-  /// Inbox = trips awaiting a Keep/Discard decision (status == matched),
-  /// newest first (INB-01, INB-06).
-  Stream<List<TripListItem>> watchInboxTrips() {
-    return _watchByStatuses(const [TripStatus.matched]);
+  /// Inbox = [vehicleId]'s trips awaiting a Keep/Discard decision
+  /// (status == matched), newest first (INB-01, INB-06).
+  Stream<List<TripListItem>> watchInboxTrips(int vehicleId) {
+    return _watchByStatuses(const [TripStatus.matched], vehicleId);
   }
 
   /// History = confirmed trips + in-flight matching trips (Q8, INB-06):
   /// matched + confirmed + pending + pendingRoadData, newest first.
-  Stream<List<TripListItem>> watchHistoryTrips() {
+  Stream<List<TripListItem>> watchHistoryTrips(int vehicleId) {
     return _watchByStatuses(const [
       TripStatus.matched,
       TripStatus.confirmed,
       TripStatus.pending,
       TripStatus.pendingRoadData,
-    ]);
+    ], vehicleId);
   }
 
-  /// Global queue indicator (Q8): count of pending + pendingRoadData trips.
-  Stream<int> watchInFlightCount() {
+  /// Queue indicator (Q8): count of [vehicleId]'s pending + pendingRoadData
+  /// trips.
+  Stream<int> watchInFlightCount(int vehicleId) {
     return customSelect(
       'SELECT COUNT(*) AS c FROM trips '
-      "WHERE status IN ('pending', 'pendingRoadData')",
+      "WHERE status IN ('pending', 'pendingRoadData') AND vehicle_id = ?",
+      variables: [Variable.withInt(vehicleId)],
       readsFrom: {_trips},
     ).watchSingle().map((row) => row.read<int>('c'));
   }
@@ -100,7 +106,9 @@ ORDER BY t.ended_at DESC''';
     final rows = await customSelect(
       '''
 WITH trip_ordinals AS (
-  SELECT id, ROW_NUMBER() OVER (ORDER BY started_at ASC, id ASC) AS ordinal
+  SELECT id, ROW_NUMBER() OVER (
+    PARTITION BY vehicle_id ORDER BY started_at ASC, id ASC
+  ) AS ordinal
   FROM trips
 )
 SELECT
@@ -130,13 +138,17 @@ WHERE t.id = ?''',
     return _mapRow(rows.first);
   }
 
-  Stream<List<TripListItem>> _watchByStatuses(List<TripStatus> statuses) {
+  Stream<List<TripListItem>> _watchByStatuses(
+    List<TripStatus> statuses,
+    int vehicleId,
+  ) {
     final placeholders = List.filled(statuses.length, '?').join(', ');
     return customSelect(
       _listQuery(placeholders),
       variables: [
         for (final s in statuses)
           Variable.withString(_statusConverter.toSql(s)),
+        Variable.withInt(vehicleId),
       ],
       readsFrom: {_trips, _points, _intervals},
     ).watch().map((rows) => rows.map(_mapRow).toList());

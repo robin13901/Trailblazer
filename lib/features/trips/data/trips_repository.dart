@@ -19,14 +19,20 @@ class TripsRepository {
   final TripsDao _dao;
 
   /// Open a new recording trip and return its id.
+  ///
+  /// [vehicleId] is the vehicle the trip is driven with (schema v12). It is
+  /// nullable only for legacy tests that predate vehicles; production always
+  /// passes the active vehicle (see `TrackingService.startManual`).
   Future<Result<int>> openTrip({
     required DateTime startedAt,
     required bool manuallyStarted,
+    required int? vehicleId,
   }) async {
     try {
       final id = await _dao.openTrip(
         startedAt: startedAt,
         manuallyStarted: manuallyStarted,
+        vehicleId: vehicleId,
       );
       return Ok(id);
       // DomainError.wrap accepts Object — must catch all throwables including

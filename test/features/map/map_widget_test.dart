@@ -3,6 +3,7 @@ import 'package:auto_explore/features/map/presentation/providers/location_permis
 import 'package:auto_explore/features/map/presentation/providers/map_style_provider.dart';
 import 'package:auto_explore/features/map/presentation/widgets/map_widget.dart';
 import 'package:auto_explore/features/trips/domain/tracking_state.dart';
+import 'package:auto_explore/features/trips/domain/trip_start_outcome.dart';
 import 'package:auto_explore/features/trips/presentation/providers/tracking_state_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -89,7 +90,7 @@ class _IdleTrackingNotifier extends Notifier<TrackingState>
   TrackingState build() => const TrackingIdle();
 
   @override
-  Future<void> startManual() async {}
+  Future<TripStartOutcome> startManual() async => TripStartOutcome.started;
 
   @override
   Future<void> stopActive() async {}

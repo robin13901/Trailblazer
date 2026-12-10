@@ -20,7 +20,7 @@ void main() {
   tearDown(() async => db.close());
 
   Future<int> seedTrip() =>
-      dao.openTrip(startedAt: DateTime(2026, 7, 9, 8), manuallyStarted: true);
+      dao.openTrip(startedAt: DateTime(2026, 7, 9, 8), manuallyStarted: true, vehicleId: null);
 
   Future<void> seedPoints(int tripId, List<double?> altitudes) async {
     final base = DateTime(2026, 7, 9, 8);

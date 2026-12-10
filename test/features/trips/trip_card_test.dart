@@ -17,6 +17,7 @@ import 'package:auto_explore/features/trips/domain/trip_region_breakdown.dart';
 import 'package:auto_explore/features/trips/domain/trip_status.dart';
 import 'package:auto_explore/features/trips/presentation/providers/trip_region_breakdown_provider.dart';
 import 'package:auto_explore/features/trips/presentation/widgets/trip_card.dart';
+import 'package:auto_explore/features/vehicles/data/vehicle_providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -47,13 +48,13 @@ class _FakeInboxRepo implements TripsInboxRepository {
   }
 
   @override
-  Stream<List<TripListItem>> watchInboxItems() => const Stream.empty();
+  Stream<List<TripListItem>> watchInboxItems(int vehicleId) => const Stream.empty();
 
   @override
-  Stream<List<TripListItem>> watchHistoryItems() => const Stream.empty();
+  Stream<List<TripListItem>> watchHistoryItems(int vehicleId) => const Stream.empty();
 
   @override
-  Stream<int> watchInFlightCount() => const Stream.empty();
+  Stream<int> watchInFlightCount(int vehicleId) => const Stream.empty();
 }
 
 /// Records `delete` calls; never touches disk.
@@ -128,6 +129,7 @@ void main() {
     ),
   }) => [
     tripsInboxRepositoryProvider.overrideWithValue(repo),
+    activeVehicleIdProvider.overrideWithValue(1),
     thumbnailCacheProvider.overrideWith(() => cache),
     thumbnailRendererProvider.overrideWithValue(_NoopRenderer()),
     tripPlacesProvider.overrideWith((ref, coords) async => places),

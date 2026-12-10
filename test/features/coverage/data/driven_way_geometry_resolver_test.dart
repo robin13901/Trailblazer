@@ -28,6 +28,8 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:maplibre_gl/maplibre_gl.dart' show LatLng, LatLngBounds;
 
+import '../../../helpers/test_database.dart';
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -54,6 +56,7 @@ Future<int> _seedMatchedTrip(
   final tripId = await dao.openTrip(
     startedAt: DateTime.now(),
     manuallyStarted: true,
+    vehicleId: await ensureActiveVehicle(dao.attachedDatabase),
   );
   await (dao.attachedDatabase.update(
     dao.trips,
@@ -141,24 +144,32 @@ void main() {
 
   group('DrivenWayGeometryResolver.resolve', () {
     test('returns empty when no intervals exist', () async {
-      final result = await buildResolver().resolve(_dummyBounds);
+      final result = await buildResolver().resolve(
+        _dummyBounds,
+        vehicleId: await ensureActiveVehicle(db),
+      );
       expect(result, equals(CoverageOverlayData.empty));
     });
 
-    test('returns empty when geometry table is empty (backfill pending)',
-        () async {
-      final trip = await _seedMatchedTrip(tripsDao);
-      await _seedInterval(
-        intervalsDao,
-        tripId: trip,
-        wayId: 42,
-        startMeters: 0,
-        endMeters: 222,
-      );
-      // No geometry seeded → resolver returns empty (backfill not yet done).
-      final result = await buildResolver().resolve(_dummyBounds);
-      expect(result, equals(CoverageOverlayData.empty));
-    });
+    test(
+      'returns empty when geometry table is empty (backfill pending)',
+      () async {
+        final trip = await _seedMatchedTrip(tripsDao);
+        await _seedInterval(
+          intervalsDao,
+          tripId: trip,
+          wayId: 42,
+          startMeters: 0,
+          endMeters: 222,
+        );
+        // No geometry seeded → resolver returns empty (backfill not yet done).
+        final result = await buildResolver().resolve(
+          _dummyBounds,
+          vehicleId: await ensureActiveVehicle(db),
+        );
+        expect(result, equals(CoverageOverlayData.empty));
+      },
+    );
 
     test('fully-driven way → one solid clipped feature', () async {
       final trip = await _seedMatchedTrip(tripsDao);
@@ -171,15 +182,17 @@ void main() {
       );
       await _seedGeometry(geometryDao, 42);
 
-      final result = await buildResolver().resolve(_dummyBounds);
+      final result = await buildResolver().resolve(
+        _dummyBounds,
+        vehicleId: await ensureActiveVehicle(db),
+      );
       expect(result.ways, hasLength(1));
       expect(result.ways.first.wayId, 42);
       expect(result.ways.first.datum.isFull, isTrue);
       expect(result.ways.first.geometry.length, greaterThanOrEqualTo(2));
     });
 
-    test('partially-driven way → clipped to driven sub-segment only',
-        () async {
+    test('partially-driven way → clipped to driven sub-segment only', () async {
       final trip = await _seedMatchedTrip(tripsDao);
       await _seedInterval(
         intervalsDao,
@@ -190,41 +203,51 @@ void main() {
       );
       await _seedGeometry(geometryDao, 7);
 
-      final result = await buildResolver().resolve(_dummyBounds);
+      final result = await buildResolver().resolve(
+        _dummyBounds,
+        vehicleId: await ensureActiveVehicle(db),
+      );
       expect(result.ways, hasLength(1));
       final way = result.ways.first;
       final maxLat = way.geometry
           .map((p) => p.latitude)
           .reduce((a, b) => a > b ? a : b);
-      expect(maxLat, lessThan(49.0015),
-          reason: 'partial drive must not paint the whole way');
+      expect(
+        maxLat,
+        lessThan(49.0015),
+        reason: 'partial drive must not paint the whole way',
+      );
     });
 
     test(
-        'same way driven by TWO trips (overlapping) → deduped to ONE feature',
-        () async {
-      final tripA = await _seedMatchedTrip(tripsDao);
-      final tripB = await _seedMatchedTrip(tripsDao);
-      await _seedInterval(
-        intervalsDao,
-        tripId: tripA,
-        wayId: 5,
-        startMeters: 0,
-        endMeters: 150,
-      );
-      await _seedInterval(
-        intervalsDao,
-        tripId: tripB,
-        wayId: 5,
-        startMeters: 100,
-        endMeters: 222,
-      );
-      await _seedGeometry(geometryDao, 5);
+      'same way driven by TWO trips (overlapping) → deduped to ONE feature',
+      () async {
+        final tripA = await _seedMatchedTrip(tripsDao);
+        final tripB = await _seedMatchedTrip(tripsDao);
+        await _seedInterval(
+          intervalsDao,
+          tripId: tripA,
+          wayId: 5,
+          startMeters: 0,
+          endMeters: 150,
+        );
+        await _seedInterval(
+          intervalsDao,
+          tripId: tripB,
+          wayId: 5,
+          startMeters: 100,
+          endMeters: 222,
+        );
+        await _seedGeometry(geometryDao, 5);
 
-      final result = await buildResolver().resolve(_dummyBounds);
-      expect(result.ways, hasLength(1));
-      expect(result.ways.first.wayId, 5);
-    });
+        final result = await buildResolver().resolve(
+          _dummyBounds,
+          vehicleId: await ensureActiveVehicle(db),
+        );
+        expect(result.ways, hasLength(1));
+        expect(result.ways.first.wayId, 5);
+      },
+    );
 
     test('geometry missing for a driven way → skipped (no throw)', () async {
       final trip = await _seedMatchedTrip(tripsDao);
@@ -236,9 +259,15 @@ void main() {
         endMeters: 200,
       );
       // Intentionally no _seedGeometry → way is silently skipped.
-      await _seedGeometry(geometryDao, 99); // unrelated row to make table non-empty
+      await _seedGeometry(
+        geometryDao,
+        99,
+      ); // unrelated row to make table non-empty
 
-      final result = await buildResolver().resolve(_dummyBounds);
+      final result = await buildResolver().resolve(
+        _dummyBounds,
+        vehicleId: await ensureActiveVehicle(db),
+      );
       expect(result.ways, isEmpty);
     });
   });
@@ -249,13 +278,15 @@ void main() {
       expect(first, isNull);
     });
 
-    test('emits LatLngBounds when a matched trip has bbox columns populated',
-        () async {
-      await _seedMatchedTrip(tripsDao);
-      final bounds = await tripsDao.watchUnionBbox().first;
-      expect(bounds, isNotNull);
-      expect(bounds!.southwest.latitude, closeTo(49, 1e-6));
-    });
+    test(
+      'emits LatLngBounds when a matched trip has bbox columns populated',
+      () async {
+        await _seedMatchedTrip(tripsDao);
+        final bounds = await tripsDao.watchUnionBbox().first;
+        expect(bounds, isNotNull);
+        expect(bounds!.southwest.latitude, closeTo(49, 1e-6));
+      },
+    );
 
     test('re-emits when a second matched trip is inserted', () async {
       final emissions = <LatLngBounds?>[];
@@ -282,23 +313,24 @@ void main() {
     });
 
     test(
-        're-emits on driven_way_intervals write — readsFrom includes that table',
-        () async {
-      final tripId = await _seedMatchedTrip(tripsDao);
-      final emissions = <LatLngBounds?>[];
-      final sub = tripsDao.watchUnionBbox().listen(emissions.add);
-      addTearDown(sub.cancel);
-      await Future<void>.delayed(Duration.zero);
-      await _seedInterval(
-        intervalsDao,
-        tripId: tripId,
-        wayId: 123,
-        startMeters: 0,
-        endMeters: 100,
-      );
-      await Future<void>.delayed(Duration.zero);
-      await Future<void>.delayed(Duration.zero);
-      expect(emissions.length, greaterThanOrEqualTo(2));
-    });
+      're-emits on driven_way_intervals write — readsFrom includes that table',
+      () async {
+        final tripId = await _seedMatchedTrip(tripsDao);
+        final emissions = <LatLngBounds?>[];
+        final sub = tripsDao.watchUnionBbox().listen(emissions.add);
+        addTearDown(sub.cancel);
+        await Future<void>.delayed(Duration.zero);
+        await _seedInterval(
+          intervalsDao,
+          tripId: tripId,
+          wayId: 123,
+          startMeters: 0,
+          endMeters: 100,
+        );
+        await Future<void>.delayed(Duration.zero);
+        await Future<void>.delayed(Duration.zero);
+        expect(emissions.length, greaterThanOrEqualTo(2));
+      },
+    );
   });
 }

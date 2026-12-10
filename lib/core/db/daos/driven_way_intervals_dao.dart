@@ -1,5 +1,6 @@
 import 'package:auto_explore/core/db/app_database.dart';
 import 'package:auto_explore/core/db/tables/driven_intervals_table.dart';
+import 'package:auto_explore/core/db/tables/trips_table.dart';
 import 'package:drift/drift.dart';
 
 part 'driven_way_intervals_dao.g.dart';
@@ -16,7 +17,7 @@ part 'driven_way_intervals_dao.g.dart';
 /// FK on `trip_id` is `ON DELETE SET NULL` (Phase-1 decision), so
 /// deleting a Trip row does NOT cascade to intervals; the coordinator
 /// must call [deleteByTrip] explicitly when cleaning up cancelled trips.
-@DriftAccessor(tables: [DrivenWayIntervals])
+@DriftAccessor(tables: [DrivenWayIntervals, Trips])
 class DrivenWayIntervalsDao extends DatabaseAccessor<AppDatabase>
     with _$DrivenWayIntervalsDaoMixin {
   DrivenWayIntervalsDao(super.attachedDatabase);
@@ -55,6 +56,57 @@ class DrivenWayIntervalsDao extends DatabaseAccessor<AppDatabase>
     return (select(
       drivenWayIntervals,
     )..orderBy([(t) => OrderingTerm.asc(t.wayId)])).get();
+  }
+
+  /// Every interval whose trip belongs to a vehicle, tagged with that
+  /// `vehicle_id` (schema v12). Used by the per-vehicle coverage recompute.
+  /// Intervals of trips without a vehicle (legacy trips not yet assigned by
+  /// the vehicle setup) and with a SET-NULL `trip_id` are excluded — they
+  /// belong to no vehicle.
+  Future<List<VehicleDrivenInterval>> getAllIntervalsWithVehicle() async {
+    final rows = await customSelect(
+      'SELECT d.way_id, d.start_meters, d.end_meters, t.vehicle_id '
+      'FROM driven_way_intervals d '
+      'JOIN trips t ON t.id = d.trip_id '
+      'WHERE t.vehicle_id IS NOT NULL '
+      'ORDER BY d.way_id',
+      readsFrom: {drivenWayIntervals, trips},
+    ).get();
+    return [
+      for (final row in rows)
+        (
+          wayId: row.read<int>('way_id'),
+          startMeters: row.read<double>('start_meters'),
+          endMeters: row.read<double>('end_meters'),
+          vehicleId: row.read<int>('vehicle_id'),
+        ),
+    ];
+  }
+
+  /// The interval rows of all trips driven with [vehicleId], ordered by
+  /// `wayId` — the per-vehicle counterpart of [getAllIntervals] used by the
+  /// coverage line resolver and the undriven-roads overlay.
+  Future<List<DrivenWayInterval>> getIntervalsForVehicle(int vehicleId) {
+    final query =
+        select(drivenWayIntervals).join([
+            innerJoin(trips, trips.id.equalsExp(drivenWayIntervals.tripId)),
+          ])
+          ..where(trips.vehicleId.equals(vehicleId))
+          ..orderBy([OrderingTerm.asc(drivenWayIntervals.wayId)]);
+    return query.map((row) => row.readTable(drivenWayIntervals)).get();
+  }
+
+  /// Deletes the intervals of every trip driven with [vehicleId]. Needed
+  /// before deleting the vehicle because the `trip_id` FK is SET NULL (not
+  /// cascade) — without this the intervals would survive as orphans.
+  Future<int> deleteForVehicle(int vehicleId) {
+    return customUpdate(
+      'DELETE FROM driven_way_intervals WHERE trip_id IN '
+      '(SELECT id FROM trips WHERE vehicle_id = ?)',
+      variables: [Variable<int>(vehicleId)],
+      updates: {drivenWayIntervals},
+      updateKind: UpdateKind.delete,
+    );
   }
 
   /// A strictly-changing revision number that advances on ANY write to
@@ -122,3 +174,11 @@ class DrivenWayIntervalsDao extends DatabaseAccessor<AppDatabase>
     return rows.map((r) => r.read<int>('trip_id')).toList();
   }
 }
+
+/// One driven interval tagged with the vehicle of its trip.
+typedef VehicleDrivenInterval = ({
+  int wayId,
+  double startMeters,
+  double endMeters,
+  int vehicleId,
+});

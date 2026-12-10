@@ -1,9 +1,12 @@
 import 'package:auto_explore/app.dart';
+import 'package:auto_explore/core/db/app_database.dart';
 import 'package:auto_explore/features/map/presentation/providers/location_permission_provider.dart';
 import 'package:auto_explore/features/map/presentation/widgets/bottom_nav_shell.dart';
 import 'package:auto_explore/features/onboarding/data/onboarding_flag_repository.dart';
 import 'package:auto_explore/features/onboarding/data/permission_service_provider.dart';
 import 'package:auto_explore/features/trips/data/background_geolocation_facade_provider.dart';
+import 'package:auto_explore/features/vehicles/data/vehicle_providers.dart';
+import 'package:auto_explore/features/vehicles/presentation/vehicle_setup_screen.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
@@ -47,6 +50,10 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          // Schema v12 startup gate: a vehicle exists, no legacy trips.
+          vehicleSetupRequiredCheckProvider.overrideWithValue(
+            () async => false,
+          ),
           locationPermissionProvider.overrideWith(
             _FakeLocationPermissionNotifier.new,
           ),
@@ -103,6 +110,10 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          // Schema v12 startup gate: a vehicle exists, no legacy trips.
+          vehicleSetupRequiredCheckProvider.overrideWithValue(
+            () async => false,
+          ),
           locationPermissionProvider.overrideWith(
             _FakeLocationPermissionNotifier.new,
           ),
@@ -122,4 +133,40 @@ void main() {
       findsNothing,
     );
   });
+
+  testWidgets(
+    'launch with no vehicle (or legacy trips): splash -> vehicle setup',
+    (tester) async {
+      final repo = OnboardingFlagRepository(SharedPreferencesAsync());
+      await repo.markDone();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            vehicleSetupRequiredCheckProvider.overrideWithValue(
+              () async => true,
+            ),
+            vehiclesProvider.overrideWith(
+              (ref) => Stream.value(const <Vehicle>[]),
+            ),
+            unassignedTripCountProvider.overrideWith((ref) => Stream.value(0)),
+            locationPermissionProvider.overrideWith(
+              _FakeLocationPermissionNotifier.new,
+            ),
+            permissionServiceProvider.overrideWithValue(
+              FakePermissionService(),
+            ),
+            backgroundGeolocationFacadeProvider.overrideWithValue(
+              FakeBackgroundGeolocationFacade(),
+            ),
+          ],
+          child: const App(),
+        ),
+      );
+      await tester.pumpAndSettle(const Duration(seconds: 1));
+
+      expect(find.byType(VehicleSetupScreen), findsOneWidget);
+      expect(find.byType(BottomNavShell), findsNothing);
+    },
+  );
 }

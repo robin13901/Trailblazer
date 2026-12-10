@@ -23,7 +23,7 @@ void main() {
   });
 
   Future<int> seedTrip() =>
-      tripsDao.openTrip(startedAt: DateTime.now(), manuallyStarted: true);
+      tripsDao.openTrip(startedAt: DateTime.now(), manuallyStarted: true, vehicleId: null);
 
   group('DrivenWayIntervalsDao', () {
     test(

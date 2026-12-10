@@ -22,6 +22,13 @@
 //     ALL driven ways → MONOTONIC. realTotal still comes from
 //     RegionTotalsLookup.
 //
+// 2026-12-10 PER-VEHICLE COVERAGE (schema v12):
+//   STAGE 2 aggregates per vehicle (intervals joined to their trip's
+//   vehicle_id) and writes one `coverage_cache` row per (vehicle, region).
+//   Every recompute covers ALL vehicles in one pass, so a background match for
+//   an inactive vehicle can never leave another vehicle's rows stale. STAGE 1
+//   (attribution) is way-centric and stays vehicle-independent.
+//
 // Never throws — wraps at DomainError boundary and returns Err.
 
 import 'dart:convert';
@@ -34,7 +41,6 @@ import 'package:auto_explore/core/db/daos/driven_way_intervals_dao.dart';
 import 'package:auto_explore/core/db/daos/way_region_attribution_dao.dart';
 import 'package:auto_explore/core/errors/domain_error.dart';
 import 'package:auto_explore/core/errors/result.dart';
-import 'package:auto_explore/features/admin/data/admin_region_lookup.dart';
 import 'package:auto_explore/features/coverage/data/coverage_cache_dao.dart';
 import 'package:auto_explore/features/coverage/domain/interval_union.dart';
 import 'package:auto_explore/features/matching/data/tile_bbox_math.dart';
@@ -42,10 +48,8 @@ import 'package:auto_explore/features/matching/data/way_candidate_source.dart';
 import 'package:auto_explore/features/regions/data/coverage_compute_job.dart';
 import 'package:auto_explore/features/regions/data/region_totals_lookup.dart';
 import 'package:auto_explore/features/trips/data/trips_dao.dart';
-import 'package:auto_explore/features/trips/domain/haversine.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:logging/logging.dart';
-import 'package:maplibre_gl/maplibre_gl.dart' show LatLng;
 
 /// Runs the heavy STAGE-1 clip and returns the durable attribution rows for the
 /// NEW ways (those NOT in [alreadyAttributedWayIds]).
@@ -67,12 +71,7 @@ typedef CoverageAttributionRunner =
 /// Level 2 (country) is intentionally excluded (RESEARCH.md Pitfall 2). Level 9
 /// is INCLUDED (Ortsteil granularity). NOTE: the STAGE-1 clip attributes inside
 /// the compute isolate (see coverage_attribution.dart's own copy of this list).
-/// This copy is still used by the incremental `recomputeForTrip()` probe below.
 const List<int> kComputeAdminLevels = [4, 6, 8, 9, 10];
-
-/// Yield to the event loop every N ways in the (still main-isolate) incremental
-/// `recomputeForTrip()` loop so it never starves the UI thread.
-const int _kYieldEveryWays = 50;
 
 /// STAGE-1 tile-chunk size for progress reporting. The clip is dispatched to the
 /// compute isolate in chunks of this many tiles so the recompute can report a
@@ -103,7 +102,6 @@ class CoverageComputeService {
   CoverageComputeService({
     required DrivenWayIntervalsDao intervalsDao,
     required WayCandidateSource waySource,
-    required AdminRegionLookup regionLookup,
     required CoverageCacheDao cacheDao,
     required TripsDao tripsDao,
     required RegionTotalsLookup totalsLookup,
@@ -114,7 +112,6 @@ class CoverageComputeService {
     Logger? logger,
   }) : _intervalsDao = intervalsDao,
        _waySource = waySource,
-       _regionLookup = regionLookup,
        _cacheDao = cacheDao,
        _tripsDao = tripsDao,
        _totalsLookup = totalsLookup,
@@ -126,7 +123,6 @@ class CoverageComputeService {
 
   final DrivenWayIntervalsDao _intervalsDao;
   final WayCandidateSource _waySource;
-  final AdminRegionLookup _regionLookup;
   final CoverageCacheDao _cacheDao;
   final TripsDao _tripsDao;
   final RegionTotalsLookup _totalsLookup;
@@ -217,6 +213,7 @@ class CoverageComputeService {
       // state (no trips driven = no coverage to display).
       final bounds = await _tripsDao.watchUnionBbox().first;
       if (bounds == null) {
+        // No trips for ANY vehicle → every vehicle's coverage is empty.
         await _cacheDao.deleteAll();
         reportProgress(1, 1);
         _log.fine('recompute: no union bbox (no trips) — cleared cache');
@@ -233,8 +230,7 @@ class CoverageComputeService {
       // normal trip-stops. The fast-path makes the post-trip recompute a
       // pure DB aggregation (~ms) when no new ways need clipping.
       final alreadyAttributed = await _attribution.getAttributedWayIds();
-      final allDrivenWayIds =
-          (await _intervalsDao.getDistinctWayIds()).toSet();
+      final allDrivenWayIds = (await _intervalsDao.getDistinctWayIds()).toSet();
       final missingWayIds = allDrivenWayIds.difference(alreadyAttributed);
 
       if (missingWayIds.isEmpty) {
@@ -355,28 +351,36 @@ class CoverageComputeService {
       // STAGE 2: pure DB aggregation on the MAIN isolate (eviction-proof +
       // monotonic — sums ALL driven ways from durable attribution rows).
       // ---------------------------------------------------------------------
-      final accum = await _aggregate();
+      final accumByVehicle = await _aggregate();
 
-      // Wipe + rebuild coverage_cache in a single transaction so the regions
-      // tab's watchAllWithCoverage() stream fires exactly once at commit (and
+      // Wipe + rebuild coverage_cache (all vehicles) in a single transaction
+      // so the regions tab's watch stream fires exactly once at commit (and
       // the deleteAll + upserts are atomic). Writes stay on the MAIN Drift
       // connection — Drift table-write invalidation is per-connection.
       final now = DateTime.now();
+      var written = 0;
       await _cacheDao.attachedDatabase.transaction(() async {
         await _cacheDao.deleteAll();
-        for (final entry in accum.entries) {
-          await _cacheDao.upsert(
-            regionId: entry.key,
-            drivenLengthM: entry.value.driven,
-            totalLengthM: entry.value.total,
-            updatedAt: now,
-            realTotalLengthM: entry.value.realTotal,
-          );
+        for (final vehicleEntry in accumByVehicle.entries) {
+          for (final entry in vehicleEntry.value.entries) {
+            await _cacheDao.upsert(
+              vehicleId: vehicleEntry.key,
+              regionId: entry.key,
+              drivenLengthM: entry.value.driven,
+              totalLengthM: entry.value.total,
+              updatedAt: now,
+              realTotalLengthM: entry.value.realTotal,
+            );
+            written++;
+          }
         }
       });
 
-      _log.info('recompute: ${accum.length} regions written');
-      return Ok(accum.length);
+      _log.info(
+        'recompute: $written rows written for '
+        '${accumByVehicle.length} vehicle(s)',
+      );
+      return Ok(written);
 
       // Catches all throwables (Error + Exception) for DomainError.wrap.
       // ignore: avoid_catches_without_on_clauses
@@ -386,45 +390,65 @@ class CoverageComputeService {
     }
   }
 
-  /// STAGE 2: aggregate durable attribution rows against the driven union
-  /// intervals into `regionId → RegionAccum`. Pure DB read + Dart sum.
-  Future<Map<String, RegionAccum>> _aggregate() async {
+  /// STAGE 2: aggregate durable attribution rows against each vehicle's
+  /// driven union intervals into `vehicleId → regionId → RegionAccum`. Pure DB
+  /// read + Dart sum.
+  ///
+  /// A vehicle gets a row for every region containing at least one way it
+  /// drove. `total` (the fallback denominator — the summed attribution ranges
+  /// of all driven ways in the region) and `realTotal` are vehicle-independent
+  /// and identical to the pre-v12 global values; only `driven` is per vehicle.
+  /// Intervals whose trip has no vehicle yet (pre-setup legacy trips) are
+  /// skipped — they belong to nobody until the vehicle setup assigns them.
+  Future<Map<int, Map<String, RegionAccum>>> _aggregate() async {
     await _totalsLookup.ensureLoaded();
 
-    // Driven union intervals per wayId (all trips, ever).
-    final allIntervals = await _intervalsDao.getAllIntervals();
-    final unionByWayId = <int, List<Interval>>{};
-    for (final row in allIntervals) {
-      unionByWayId
+    // Driven union intervals per vehicle per wayId (all of its trips, ever).
+    final intervalsByVehicle = <int, Map<int, List<Interval>>>{};
+    for (final row in await _intervalsDao.getAllIntervalsWithVehicle()) {
+      intervalsByVehicle
+          .putIfAbsent(row.vehicleId, () => <int, List<Interval>>{})
           .putIfAbsent(row.wayId, () => <Interval>[])
           .add(Interval(row.startMeters, row.endMeters));
     }
 
-    // Sum driven + total per region from the durable attribution rows.
-    final driven = <String, double>{};
+    final attributionRows = await _attribution.getAllRows();
+
+    // Vehicle-independent fallback total per region.
     final total = <String, double>{};
-    for (final row in await _attribution.getAllRows()) {
-      final id = row.regionId;
-      total[id] = (total[id] ?? 0) + (row.rangeEndM - row.rangeStartM);
-      final ivs = unionByWayId[row.wayId];
-      if (ivs != null) {
+    for (final row in attributionRows) {
+      total[row.regionId] =
+          (total[row.regionId] ?? 0) + (row.rangeEndM - row.rangeStartM);
+    }
+
+    final result = <int, Map<String, RegionAccum>>{};
+    for (final vehicleEntry in intervalsByVehicle.entries) {
+      final unionByWayId = vehicleEntry.value;
+      final driven = <String, double>{};
+      final touchedRegionIds = <String>{};
+      for (final row in attributionRows) {
+        final intervals = unionByWayId[row.wayId];
+        if (intervals == null) continue;
+        touchedRegionIds.add(row.regionId);
         final overlap = overlapLengthMeters(
-          ivs,
+          intervals,
           row.rangeStartM,
           row.rangeEndM,
         );
-        if (overlap > 0) driven[id] = (driven[id] ?? 0) + overlap;
+        if (overlap > 0) {
+          driven[row.regionId] = (driven[row.regionId] ?? 0) + overlap;
+        }
       }
+      result[vehicleEntry.key] = {
+        for (final regionId in touchedRegionIds)
+          regionId: RegionAccum(
+            driven: driven[regionId] ?? 0,
+            total: total[regionId]!,
+            realTotal: _totalsLookup.totalFor(regionId),
+          ),
+      };
     }
-
-    return {
-      for (final id in total.keys)
-        id: RegionAccum(
-          driven: driven[id] ?? 0,
-          total: total[id]!,
-          realTotal: _totalsLookup.totalFor(id),
-        ),
-    };
+    return result;
   }
 
   /// Union of the z12 tiles touched by the geometry of [wayIds], read from the
@@ -458,162 +482,4 @@ class CoverageComputeService {
     }
     return out;
   }
-
-  /// Incremental recompute for a single trip (Phase 10 Decision 6 / OQ1-PERF).
-  ///
-  /// DEPRECATED / non-auto path (kept for the manual button-triggered flows and
-  /// existing tests). Uses the old CENTROID attribution against the trip bbox —
-  /// it is NOT monotonic across trips, which is exactly why the auto seam calls
-  /// [recompute] instead (see matching_providers.dart). Prefer [recompute].
-  Future<Result<int>> recomputeForTrip(int tripId) async {
-    try {
-      await _regionLookup.ensureLoaded();
-      await _totalsLookup.ensureLoaded();
-
-      // Load trip bbox.
-      final db = _tripsDao.attachedDatabase;
-      final tripRow = await (db.select(
-        db.trips,
-      )..where((t) => t.id.equals(tripId))).getSingleOrNull();
-      if (tripRow == null) {
-        _log.fine('recomputeForTrip $tripId: trip not found — skipping');
-        return const Ok(0);
-      }
-      final minLat = tripRow.bboxMinLat;
-      final minLon = tripRow.bboxMinLon;
-      final maxLat = tripRow.bboxMaxLat;
-      final maxLon = tripRow.bboxMaxLon;
-      if (minLat == null ||
-          minLon == null ||
-          maxLat == null ||
-          maxLon == null) {
-        _log.fine('recomputeForTrip $tripId: no bbox — skipping');
-        return const Ok(0);
-      }
-
-      // 5-point probe → set of affected region IDs (same as CoverageInvalidator).
-      final centreLat = (minLat + maxLat) / 2;
-      final centreLon = (minLon + maxLon) / 2;
-      final probePoints = [
-        [minLat, minLon],
-        [minLat, maxLon],
-        [maxLat, minLon],
-        [maxLat, maxLon],
-        [centreLat, centreLon],
-      ];
-      final affectedIds = <String>{};
-      for (final p in probePoints) {
-        for (final level in kComputeAdminLevels) {
-          final region = await _regionLookup.regionAt(p[0], p[1], level);
-          if (region != null) affectedIds.add(region.osmId.toString());
-        }
-      }
-      if (affectedIds.isEmpty) {
-        _log.fine('recomputeForTrip $tripId: no regions probed — skipping');
-        return const Ok(0);
-      }
-
-      // Read ALL intervals (cumulative totals across all trips).
-      final allIntervals = await _intervalsDao.getAllIntervals();
-      final byWayId = <int, List<Interval>>{};
-      for (final row in allIntervals) {
-        byWayId
-            .putIfAbsent(row.wayId, () => [])
-            .add(Interval(row.startMeters, row.endMeters));
-      }
-
-      // Fetch ways only in the trip bbox (much cheaper than full union bbox).
-      final ways = await _waySource.fetchWaysInBbox(
-        minLat: minLat,
-        minLon: minLon,
-        maxLat: maxLat,
-        maxLon: maxLon,
-        throwOnError: false,
-        cacheOnly: true,
-      );
-
-      // Accumulate totals for affected regions only.
-      final total = <String, double>{};
-      final driven = <String, double>{};
-      var processed = 0;
-
-      for (final way in ways) {
-        final c = _centroid(way.geometry);
-        if (c == null) continue;
-        final wayLen = _polylineLengthMeters(way.geometry);
-        final unionLen = byWayId.containsKey(way.wayId)
-            ? drivenLengthMeters(byWayId[way.wayId]!)
-            : 0.0;
-
-        for (final level in kComputeAdminLevels) {
-          final region = await _regionLookup.regionAt(
-            c.latitude,
-            c.longitude,
-            level,
-          );
-          if (region == null) continue;
-          final id = region.osmId.toString();
-          if (!affectedIds.contains(id)) continue; // only upsert affected rows
-          total[id] = (total[id] ?? 0) + wayLen;
-          if (unionLen > 0) driven[id] = (driven[id] ?? 0) + unionLen;
-        }
-
-        processed++;
-        if (processed % _kYieldEveryWays == 0) {
-          await Future<void>.delayed(Duration.zero);
-        }
-      }
-
-      // Upsert only the affected regions — no deleteAll.
-      final now = DateTime.now();
-      var written = 0;
-      for (final id in total.keys) {
-        await _cacheDao.upsert(
-          regionId: id,
-          drivenLengthM: driven[id] ?? 0,
-          totalLengthM: total[id]!,
-          updatedAt: now,
-          realTotalLengthM: _totalsLookup.totalFor(id),
-        );
-        written++;
-      }
-
-      _log.info(
-        'recomputeForTrip $tripId: ${ways.length} ways, $written regions upserted',
-      );
-      return Ok(written);
-
-      // Catches all throwables (Error + Exception) for DomainError.wrap.
-      // ignore: avoid_catches_without_on_clauses
-    } catch (e, st) {
-      _log.warning('recomputeForTrip $tripId: unexpected error', e, st);
-      return Err(DomainError.wrap(e, st));
-    }
-  }
-}
-
-/// Mean lat/lon of [geometry]. Returns null for empty geometry.
-LatLng? _centroid(List<LatLng> geometry) {
-  if (geometry.isEmpty) return null;
-  var sumLat = 0.0;
-  var sumLon = 0.0;
-  for (final p in geometry) {
-    sumLat += p.latitude;
-    sumLon += p.longitude;
-  }
-  return LatLng(sumLat / geometry.length, sumLon / geometry.length);
-}
-
-/// Haversine sum of consecutive point distances along [geometry].
-double _polylineLengthMeters(List<LatLng> geometry) {
-  var total = 0.0;
-  for (var i = 0; i < geometry.length - 1; i++) {
-    total += haversineMeters(
-      geometry[i].latitude,
-      geometry[i].longitude,
-      geometry[i + 1].latitude,
-      geometry[i + 1].longitude,
-    );
-  }
-  return total;
 }

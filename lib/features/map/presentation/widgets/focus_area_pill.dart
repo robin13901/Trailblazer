@@ -28,6 +28,7 @@ import 'package:auto_explore/features/regions/domain/zoom_level_mapper.dart';
 import 'package:auto_explore/features/regions/presentation/providers/focus_pill_provider.dart';
 import 'package:auto_explore/features/regions/presentation/widgets/region_detail_sheet.dart';
 import 'package:auto_explore/features/trips/presentation/providers/inbox_providers.dart';
+import 'package:auto_explore/features/vehicles/data/vehicle_providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -196,8 +197,16 @@ class _FocusAreaPillState extends ConsumerState<FocusAreaPill>
     // Guard: context may have unmounted during the async region lookup.
     if (!context.mounted) return;
 
+    // Coverage is per vehicle (schema v12): read the ACTIVE vehicle's row. A
+    // vehicle that never drove here has no row → 0 driven.
     final cacheDao = ref.read(coverageCacheDaoProvider);
-    final row = await cacheDao.getByRegionId(region.osmId.toString());
+    final vehicleId = ref.read(activeVehicleIdProvider);
+    final row = vehicleId == null
+        ? null
+        : await cacheDao.getByRegionId(
+            vehicleId: vehicleId,
+            regionId: region.osmId.toString(),
+          );
 
     // Guard: context may have unmounted during the async cache read.
     if (!context.mounted) return;

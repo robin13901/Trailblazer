@@ -12,6 +12,7 @@ import 'package:auto_explore/features/trips/data/trips_repository_inbox_extensio
 import 'package:auto_explore/features/trips/domain/trip_list_item.dart';
 import 'package:auto_explore/features/trips/domain/trip_status.dart';
 import 'package:auto_explore/features/trips/presentation/providers/inbox_providers.dart';
+import 'package:auto_explore/features/vehicles/data/vehicle_providers.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -23,13 +24,13 @@ class _FakeInboxRepository implements TripsInboxRepository {
   final inFlight = StreamController<int>.broadcast();
 
   @override
-  Stream<List<TripListItem>> watchInboxItems() => inbox.stream;
+  Stream<List<TripListItem>> watchInboxItems(int vehicleId) => inbox.stream;
 
   @override
-  Stream<List<TripListItem>> watchHistoryItems() => history.stream;
+  Stream<List<TripListItem>> watchHistoryItems(int vehicleId) => history.stream;
 
   @override
-  Stream<int> watchInFlightCount() => inFlight.stream;
+  Stream<int> watchInFlightCount(int vehicleId) => inFlight.stream;
 
   // Not exercised by these tests.
   @override
@@ -59,6 +60,7 @@ void main() {
     container = ProviderContainer(
       overrides: [
         tripsInboxRepositoryProvider.overrideWithValue(fake),
+        activeVehicleIdProvider.overrideWithValue(1),
       ],
     );
   });

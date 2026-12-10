@@ -21,6 +21,12 @@ class FilePickerPlatformAdapter implements FilePlatform {
   }
 
   @override
+  Future<String?> pickOdoStatFile() async {
+    final result = await FilePicker.pickFiles();
+    return result?.files.singleOrNull?.path;
+  }
+
+  @override
   Future<bool> shareFile(String path, {String? subject}) async {
     final result = await SharePlus.instance.share(
       ShareParams(

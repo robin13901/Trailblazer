@@ -25,10 +25,13 @@ import 'package:auto_explore/features/map/presentation/widgets/focus_area_pill.d
 import 'package:auto_explore/features/regions/data/region_totals_lookup.dart';
 import 'package:auto_explore/features/regions/presentation/providers/focus_pill_provider.dart';
 import 'package:auto_explore/features/trips/presentation/providers/inbox_providers.dart';
+import 'package:auto_explore/features/vehicles/data/vehicle_providers.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../../helpers/test_database.dart';
 
 // ---------------------------------------------------------------------------
 // Fakes
@@ -135,6 +138,7 @@ Future<void> _pumpPillWithFakes(
         ),
         adminRegionLookupProvider.overrideWithValue(_FakeLookup(_kTestRegion)),
         coverageCacheDaoProvider.overrideWithValue(dao),
+        activeVehicleIdProvider.overrideWithValue(1),
         regionTotalsLookupProvider.overrideWithValue(_FakeTotalsLookup()),
         // Not computing → no pulse; avoids pulling the real inbox repo/DB.
         inFlightCountProvider.overrideWith((ref) => Stream.value(0)),
@@ -165,6 +169,7 @@ void main() {
       dao = CoverageCacheDao(db);
       // Seed a coverage row for the test region.
       await dao.upsert(
+        vehicleId: await ensureActiveVehicle(db),
         regionId: _kTestOsmId.toString(),
         drivenLengthM: 1200,
         totalLengthM: 9750,

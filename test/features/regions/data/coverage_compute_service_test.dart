@@ -12,15 +12,16 @@
 //  3. No matching admin region → Ok(0), no rows written.
 //  4. One driven way inside a region → row with totalLengthM > 0 AND
 //     drivenLengthM > 0 (overlap of the driven interval with the in-region range).
-//  5. Un-driven way in region → totalLengthM > 0 but drivenLengthM == 0.
+//  5. Un-driven way in region (attribution survives, intervals gone) → no row
+//     for the vehicle.
 //  6. Re-population after simulated invalidation → row reappears (attribution
 //     rows are durable; STAGE-1 is skipped, STAGE-2 rebuilds).
 //  7. Level 2 is never written.
 //  8. Bundled real total written from RegionTotalsLookup.
 //  9. Missing bundled total → real_total_length_m null.
-// 10. recomputeForTrip (incremental centroid path) — same numbers for a single
-//     trip.
-// 11. recomputeForTrip with null bbox → Ok(0).
+// 10. Per vehicle (schema v12): two vehicles on the same way get their own
+//     driven length; totals are shared.
+// 11. A legacy trip without a vehicle contributes to no vehicle.
 // 12. Monotonic clip: driven interval covering only ONE region's range credits
 //     only that region (boundary-crossing way, no double count).
 // 13. Eviction-proof: attribution rows present but tile cache empty → coverage
@@ -33,7 +34,6 @@ import 'package:auto_explore/core/db/app_database.dart';
 import 'package:auto_explore/core/db/daos/driven_way_intervals_dao.dart';
 import 'package:auto_explore/core/db/daos/way_region_attribution_dao.dart';
 import 'package:auto_explore/features/admin/data/admin_region.dart';
-import 'package:auto_explore/features/admin/data/admin_region_lookup.dart';
 import 'package:auto_explore/features/coverage/data/coverage_cache_dao.dart';
 import 'package:auto_explore/features/matching/data/tile_bbox_math.dart';
 import 'package:auto_explore/features/matching/data/way_candidate_source.dart';
@@ -49,40 +49,11 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:maplibre_gl/maplibre_gl.dart' show LatLng;
 
+import '../../../helpers/test_database.dart';
+
 // ---------------------------------------------------------------------------
 // Fakes
 // ---------------------------------------------------------------------------
-
-/// Fake AdminRegionLookup backed by a map from admin_level → region.
-class _FakeAdminRegionLookup implements AdminRegionLookup {
-  _FakeAdminRegionLookup(this._byLevel);
-
-  final Map<int, AdminRegion?> _byLevel;
-
-  @override
-  Future<void> ensureLoaded() async {}
-
-  @override
-  Future<AdminRegion?> regionAt(double lat, double lon, int adminLevel) async =>
-      _byLevel[adminLevel];
-
-  @override
-  void invalidate() {}
-
-  @override
-  AdminRegion? regionByOsmId(int osmId) {
-    for (final r in _byLevel.values) {
-      if (r != null && r.osmId == osmId) return r;
-    }
-    return null;
-  }
-
-  @override
-  int get regionCount => _byLevel.length;
-
-  @override
-  int get bundleLoadCount => 0;
-}
 
 /// Gzip a single-tile Overpass envelope wrapping [ways].
 Uint8List _gzTile(List<WayCandidate> ways) {
@@ -309,7 +280,7 @@ double _wayLen(WayCandidate w) {
 }
 
 /// Seed a matched trip with a bbox covering Kleinheubach in [db].
-Future<int> _seedMatchedTrip(AppDatabase db) async {
+Future<int> _seedMatchedTrip(AppDatabase db, {required int vehicleId}) async {
   return db
       .into(db.trips)
       .insert(
@@ -328,6 +299,7 @@ Future<int> _seedMatchedTrip(AppDatabase db) async {
           autoStopped: const Value(false),
           status: const Value(TripStatus.matched),
           manuallyStarted: const Value(true),
+          vehicleId: Value(vehicleId),
         ),
       );
 }
@@ -383,6 +355,7 @@ void main() {
   late DrivenWayIntervalsDao intervalsDao;
   late CoverageCacheDao cacheDao;
   late WayRegionAttributionDao attributionDao;
+  late int vehicleId;
 
   setUp(() async {
     db = AppDatabase(NativeDatabase.memory());
@@ -392,6 +365,7 @@ void main() {
     attributionDao = WayRegionAttributionDao(db);
     // Trigger beforeOpen PRAGMAs (foreign_keys=ON, journal_mode=WAL).
     await db.customSelect('SELECT 1').getSingle();
+    vehicleId = await seedVehicle(db);
   });
 
   tearDown(() async {
@@ -421,7 +395,6 @@ void main() {
     final service = CoverageComputeService(
       intervalsDao: intervalsDao,
       waySource: waySource,
-      regionLookup: _FakeAdminRegionLookup(byLevel),
       cacheDao: cacheDao,
       tripsDao: tripsDao,
       totalsLookup: totals,
@@ -458,7 +431,7 @@ void main() {
         final result = await service.recompute();
         expect(result.isOk, isTrue);
         expect(result.when(ok: (v) => v, err: (_) => -1), 0);
-        expect(await cacheDao.getAllWithCoverage(), isEmpty);
+        expect(await cacheDao.getAllWithCoverage(vehicleId), isEmpty);
       },
     );
 
@@ -484,7 +457,7 @@ void main() {
     test(
       'regionAt returns null for all levels → Ok(0), no cache rows',
       () async {
-        final tripId = await _seedMatchedTrip(db);
+        final tripId = await _seedMatchedTrip(db, vehicleId: vehicleId);
         await _seedInterval(db, tripId: tripId, wayId: 100001);
         final service = buildService(
           byLevel: {4: null, 6: null, 8: null, 9: null, 10: null},
@@ -493,14 +466,14 @@ void main() {
 
         final result = await service.recompute();
         expect(result.when(ok: (v) => v, err: (_) => -1), 0);
-        expect(await cacheDao.getAllWithCoverage(), isEmpty);
+        expect(await cacheDao.getAllWithCoverage(vehicleId), isEmpty);
       },
     );
 
     test(
       'one driven way in level-8 region → totalLengthM > 0, drivenLengthM > 0',
       () async {
-        final tripId = await _seedMatchedTrip(db);
+        final tripId = await _seedMatchedTrip(db, vehicleId: vehicleId);
         await _seedInterval(db, tripId: tripId, wayId: 100001);
 
         final service = buildService(
@@ -512,7 +485,10 @@ void main() {
         expect(result.when(ok: (v) => v, err: (_) => -1), 1);
 
         final regionId = _regionLevel8().osmId.toString();
-        final row = await cacheDao.getByRegionId(regionId);
+        final row = await cacheDao.getByRegionId(
+          vehicleId: vehicleId,
+          regionId: regionId,
+        );
         expect(row, isNotNull);
         expect(row!.totalLengthM, greaterThan(0));
         expect(row.drivenLengthM, greaterThan(0));
@@ -520,15 +496,16 @@ void main() {
         // Driven == overlap([0,100], [0, wayLen]) == 100 m.
         expect(row.drivenLengthM, closeTo(100, 0.5));
 
-        final allWithCoverage = await cacheDao.getAllWithCoverage();
+        final allWithCoverage = await cacheDao.getAllWithCoverage(vehicleId);
         expect(allWithCoverage.any((r) => r.regionId == regionId), isTrue);
       },
     );
 
     test(
-      'un-driven way → totalLengthM > 0, drivenLengthM == 0, not in coverage',
+      'un-driven way (attribution survives, intervals gone) → no row for the '
+      'vehicle',
       () async {
-        final tripId = await _seedMatchedTrip(db);
+        final tripId = await _seedMatchedTrip(db, vehicleId: vehicleId);
         await _seedInterval(db, tripId: tripId, wayId: 100001);
 
         final service = buildService(
@@ -540,21 +517,25 @@ void main() {
         await service.recompute();
 
         // Remove the interval to simulate "way known but not driven".
-        await (db.delete(db.drivenWayIntervals)
-              ..where((t) => t.wayId.equals(100001)))
-            .go();
+        await (db.delete(
+          db.drivenWayIntervals,
+        )..where((t) => t.wayId.equals(100001))).go();
 
         // Second pass: missingWayIds empty → Stage 1 skipped (fast-path).
-        // Stage 2 reads the durable attribution row → total > 0, driven == 0.
+        // Schema v12: rows are per vehicle and only written for regions the
+        // vehicle actually drove in — with no intervals left, nothing is
+        // written (the durable attribution row is untouched).
         final result = await service.recompute();
-        expect(result.when(ok: (v) => v, err: (_) => -1), 1);
+        expect(result.when(ok: (v) => v, err: (_) => -1), 0);
 
         final regionId = _regionLevel8().osmId.toString();
-        final row = await cacheDao.getByRegionId(regionId);
-        expect(row, isNotNull);
-        expect(row!.totalLengthM, greaterThan(0));
-        expect(row.drivenLengthM, 0);
-        expect(await cacheDao.getAllWithCoverage(), isEmpty);
+        final row = await cacheDao.getByRegionId(
+          vehicleId: vehicleId,
+          regionId: regionId,
+        );
+        expect(row, isNull);
+        expect(await attributionDao.getAllRows(), isNotEmpty);
+        expect(await cacheDao.getAllWithCoverage(vehicleId), isEmpty);
       },
     );
 
@@ -562,7 +543,7 @@ void main() {
       're-population: deleteByRegionIds then recompute() → row reappears '
       '(attribution rows durable)',
       () async {
-        final tripId = await _seedMatchedTrip(db);
+        final tripId = await _seedMatchedTrip(db, vehicleId: vehicleId);
         await _seedInterval(db, tripId: tripId, wayId: 100001);
 
         final service = buildService(
@@ -572,21 +553,39 @@ void main() {
 
         await service.recompute();
         final regionId = _regionLevel8().osmId.toString();
-        expect(await cacheDao.getByRegionId(regionId), isNotNull);
+        expect(
+          await cacheDao.getByRegionId(
+            vehicleId: vehicleId,
+            regionId: regionId,
+          ),
+          isNotNull,
+        );
         // Attribution row persisted.
         expect(await attributionDao.getAllRows(), isNotEmpty);
 
-        await cacheDao.deleteByRegionIds([regionId]);
-        expect(await cacheDao.getByRegionId(regionId), isNull);
+        await cacheDao.deleteAll();
+        expect(
+          await cacheDao.getByRegionId(
+            vehicleId: vehicleId,
+            regionId: regionId,
+          ),
+          isNull,
+        );
 
         final result2 = await service.recompute();
         expect(result2.when(ok: (v) => v, err: (_) => -1), 1);
-        expect(await cacheDao.getByRegionId(regionId), isNotNull);
+        expect(
+          await cacheDao.getByRegionId(
+            vehicleId: vehicleId,
+            regionId: regionId,
+          ),
+          isNotNull,
+        );
       },
     );
 
     test('level 2 region is never written', () async {
-      final tripId = await _seedMatchedTrip(db);
+      final tripId = await _seedMatchedTrip(db, vehicleId: vehicleId);
       await _seedInterval(db, tripId: tripId, wayId: 100001);
 
       final l2Region = _regionLevel2();
@@ -605,9 +604,18 @@ void main() {
 
       await service.recompute();
 
-      expect(await cacheDao.getByRegionId(l2Region.osmId.toString()), isNull);
       expect(
-        await cacheDao.getByRegionId(l8Region.osmId.toString()),
+        await cacheDao.getByRegionId(
+          vehicleId: vehicleId,
+          regionId: l2Region.osmId.toString(),
+        ),
+        isNull,
+      );
+      expect(
+        await cacheDao.getByRegionId(
+          vehicleId: vehicleId,
+          regionId: l8Region.osmId.toString(),
+        ),
         isNotNull,
       );
     });
@@ -615,7 +623,7 @@ void main() {
     test(
       'bundled total → real_total_length_m written from RegionTotalsLookup',
       () async {
-        final tripId = await _seedMatchedTrip(db);
+        final tripId = await _seedMatchedTrip(db, vehicleId: vehicleId);
         await _seedInterval(db, tripId: tripId, wayId: 100001);
 
         final regionId = _regionLevel8().osmId.toString();
@@ -629,7 +637,10 @@ void main() {
 
         await service.recompute();
 
-        final row = await cacheDao.getByRegionId(regionId);
+        final row = await cacheDao.getByRegionId(
+          vehicleId: vehicleId,
+          regionId: regionId,
+        );
         expect(row, isNotNull);
         expect(row!.realTotalLengthM, bundledTotal);
         expect(row.totalLengthM, greaterThan(0));
@@ -637,7 +648,7 @@ void main() {
     );
 
     test('bundled total absent → real_total_length_m null', () async {
-      final tripId = await _seedMatchedTrip(db);
+      final tripId = await _seedMatchedTrip(db, vehicleId: vehicleId);
       await _seedInterval(db, tripId: tripId, wayId: 100001);
 
       final service = buildService(
@@ -648,7 +659,10 @@ void main() {
       await service.recompute();
 
       final regionId = _regionLevel8().osmId.toString();
-      final row = await cacheDao.getByRegionId(regionId);
+      final row = await cacheDao.getByRegionId(
+        vehicleId: vehicleId,
+        regionId: regionId,
+      );
       expect(row, isNotNull);
       expect(row!.realTotalLengthM, isNull);
       expect(row.totalLengthM, greaterThan(0));
@@ -716,7 +730,7 @@ void main() {
           ],
         );
 
-        final tripId = await _seedMatchedTrip(db);
+        final tripId = await _seedMatchedTrip(db, vehicleId: vehicleId);
         // Drive ONLY the first 200 m — falls in the WEST region's range.
         await _seedInterval(
           db,
@@ -730,7 +744,6 @@ void main() {
         final service = CoverageComputeService(
           intervalsDao: intervalsDao,
           waySource: _FixedWayCandidateSource([way]),
-          regionLookup: _FakeAdminRegionLookup(const {}),
           cacheDao: cacheDao,
           tripsDao: tripsDao,
           totalsLookup: _FakeRegionTotalsLookup(),
@@ -747,8 +760,14 @@ void main() {
 
         await service.recompute();
 
-        final wRow = await cacheDao.getByRegionId('111');
-        final eRow = await cacheDao.getByRegionId('222');
+        final wRow = await cacheDao.getByRegionId(
+          vehicleId: vehicleId,
+          regionId: '111',
+        );
+        final eRow = await cacheDao.getByRegionId(
+          vehicleId: vehicleId,
+          regionId: '222',
+        );
         expect(wRow, isNotNull);
         expect(eRow, isNotNull);
         // West credited (driven interval [0,200] falls in its range); East not.
@@ -774,7 +793,7 @@ void main() {
       'eviction-proof: attribution rows present, empty tile cache → still '
       'computes coverage from durable rows',
       () async {
-        final tripId = await _seedMatchedTrip(db);
+        final tripId = await _seedMatchedTrip(db, vehicleId: vehicleId);
         await _seedInterval(db, tripId: tripId, wayId: 100001);
 
         final regionId = _regionLevel8().osmId.toString();
@@ -800,7 +819,10 @@ void main() {
         final result = await service.recompute();
         expect(result.when(ok: (v) => v, err: (_) => -1), 1);
 
-        final row = await cacheDao.getByRegionId(regionId);
+        final row = await cacheDao.getByRegionId(
+          vehicleId: vehicleId,
+          regionId: regionId,
+        );
         expect(row, isNotNull);
         expect(row!.totalLengthM, closeTo(wayLen, 0.01));
         expect(
@@ -812,67 +834,90 @@ void main() {
     );
 
     // -----------------------------------------------------------------------
-    // recomputeForTrip (incremental centroid path) — single trip
+    // Per-vehicle coverage (schema v12)
     // -----------------------------------------------------------------------
     test(
-      'recomputeForTrip (incremental) produces same driven/total as full '
-      'recompute for a single trip',
+      'two vehicles on the same way: driven is per vehicle, total is shared',
       () async {
-        final tripId = await _seedMatchedTrip(db);
-        await _seedInterval(db, tripId: tripId, wayId: 100001);
+        final otherVehicleId = await seedVehicle(db, name: 'Zweitwagen');
+        final firstTripId = await _seedMatchedTrip(db, vehicleId: vehicleId);
+        final secondTripId = await _seedMatchedTrip(
+          db,
+          vehicleId: otherVehicleId,
+        );
+        await _seedInterval(db, tripId: firstTripId, wayId: 100001);
+        await _seedInterval(
+          db,
+          tripId: secondTripId,
+          wayId: 100001,
+          startMeters: 20,
+          endMeters: 60,
+        );
 
         final service = buildService(
           byLevel: {4: null, 6: null, 8: _regionLevel8(), 9: null, 10: null},
           ways: [_fixtureWay()],
         );
+        final result = await service.recompute();
+        expect(result.when(ok: (v) => v, err: (_) => -1), 2);
 
-        await service.recompute();
         final regionId = _regionLevel8().osmId.toString();
-        final fullRow = await cacheDao.getByRegionId(regionId);
-        expect(fullRow, isNotNull);
-        final fullDriven = fullRow!.drivenLengthM;
-        final fullTotal = fullRow.totalLengthM;
-
-        await cacheDao.deleteAll();
-        expect(await cacheDao.getByRegionId(regionId), isNull);
-
-        final result = await service.recomputeForTrip(tripId);
-        expect(result.isOk, isTrue);
-        expect(result.when(ok: (v) => v, err: (_) => -1), greaterThan(0));
-
-        final incrRow = await cacheDao.getByRegionId(regionId);
-        expect(incrRow, isNotNull);
-        expect(incrRow!.drivenLengthM, closeTo(fullDriven, 0.01));
-        expect(incrRow.totalLengthM, closeTo(fullTotal, 0.01));
+        final firstRow = await cacheDao.getByRegionId(
+          vehicleId: vehicleId,
+          regionId: regionId,
+        );
+        final secondRow = await cacheDao.getByRegionId(
+          vehicleId: otherVehicleId,
+          regionId: regionId,
+        );
+        expect(firstRow!.drivenLengthM, closeTo(100, 0.5));
+        expect(secondRow!.drivenLengthM, closeTo(40, 0.5));
+        expect(firstRow.totalLengthM, secondRow.totalLengthM);
       },
     );
 
-    test('recomputeForTrip with null bbox → Ok(0), no rows written', () async {
-      final tripId = await db
-          .into(db.trips)
-          .insert(
-            TripsCompanion.insert(
-              startedAt: DateTime(2026, 7, 17, 8),
-              manuallyStarted: const Value(true),
-            ),
-          );
+    test('a vehicle without trips gets no rows', () async {
+      final emptyVehicleId = await seedVehicle(db, name: 'Neu');
+      final tripId = await _seedMatchedTrip(db, vehicleId: vehicleId);
+      await _seedInterval(db, tripId: tripId, wayId: 100001);
 
       final service = buildService(
         byLevel: {4: null, 6: null, 8: _regionLevel8(), 9: null, 10: null},
         ways: [_fixtureWay()],
       );
+      await service.recompute();
 
-      final result = await service.recomputeForTrip(tripId);
-      expect(result.when(ok: (v) => v, err: (_) => -1), 0);
-      expect(await cacheDao.getAllWithCoverage(), isEmpty);
+      expect(await cacheDao.getAllWithCoverage(emptyVehicleId), isEmpty);
+      expect(await cacheDao.getAllWithCoverage(vehicleId), hasLength(1));
     });
 
-    // -----------------------------------------------------------------------
-    // onProgress: STAGE-1 reports a rising done up to a fixed total, ending at
-    // done == total (tile-coarse — one tile per way here, chunked internally).
-    // -----------------------------------------------------------------------
+    test('legacy trip without a vehicle contributes to no vehicle', () async {
+      final legacyTripId = await db
+          .into(db.trips)
+          .insert(
+            TripsCompanion.insert(
+              startedAt: DateTime(2026, 7, 11, 8),
+              status: const Value(TripStatus.matched),
+              bboxMinLat: const Value(49.78),
+              bboxMinLon: const Value(9.17),
+              bboxMaxLat: const Value(49.82),
+              bboxMaxLon: const Value(9.22),
+            ),
+          );
+      await _seedInterval(db, tripId: legacyTripId, wayId: 100001);
+
+      final service = buildService(
+        byLevel: {4: null, 6: null, 8: _regionLevel8(), 9: null, 10: null},
+        ways: [_fixtureWay()],
+      );
+      final result = await service.recompute();
+
+      expect(result.when(ok: (v) => v, err: (_) => -1), 0);
+      expect(await db.select(db.coverageCache).get(), isEmpty);
+    });
+
     test('recompute invokes onProgress with rising done up to total', () async {
-      final tripId = await _seedMatchedTrip(db);
+      final tripId = await _seedMatchedTrip(db, vehicleId: vehicleId);
       // Enough ways that the clip spans multiple progress chunks.
       final ways = [
         for (var i = 0; i < 20; i++) _fixtureWay(wayId: 100001 + i),
@@ -887,7 +932,6 @@ void main() {
       final service = CoverageComputeService(
         intervalsDao: intervalsDao,
         waySource: _MultiTileWayCandidateSource(ways),
-        regionLookup: _FakeAdminRegionLookup(const {}),
         cacheDao: cacheDao,
         tripsDao: tripsDao,
         totalsLookup: _FakeRegionTotalsLookup(),
@@ -932,7 +976,7 @@ void main() {
     // onProgress with no tiles to clip → a single (1, 1) so the banner is never
     // stranded at 0% (eviction-proof / empty-cache path).
     test('recompute reports (1,1) when there are no tiles to clip', () async {
-      final tripId = await _seedMatchedTrip(db);
+      final tripId = await _seedMatchedTrip(db, vehicleId: vehicleId);
       await _seedInterval(db, tripId: tripId, wayId: 100001);
       // Pre-seed a durable row so STAGE-2 still writes coverage.
       await attributionDao.upsertBatch([
@@ -967,7 +1011,7 @@ void main() {
     test(
       'Stage-1 tile fetch uses cacheOnly:false so evicted tiles are re-fetched',
       () async {
-        final tripId = await _seedMatchedTrip(db);
+        final tripId = await _seedMatchedTrip(db, vehicleId: vehicleId);
         await _seedInterval(db, tripId: tripId, wayId: 100001);
 
         final (:service, :source) = buildServiceWithSource(
@@ -998,7 +1042,7 @@ void main() {
     test(
       'Stage-1 fetch is scoped to the new ways corridor tiles (restrictTiles)',
       () async {
-        final tripId = await _seedMatchedTrip(db);
+        final tripId = await _seedMatchedTrip(db, vehicleId: vehicleId);
         await _seedInterval(db, tripId: tripId, wayId: 100001);
         // Durable geometry for the new way → recompute can derive its tiles.
         await _seedGeometry(db, 100001, _fixtureWay().geometry);
@@ -1030,7 +1074,7 @@ void main() {
       'no durable geometry → Stage-1 falls back to full-bbox (restrictTiles '
       'null)',
       () async {
-        final tripId = await _seedMatchedTrip(db);
+        final tripId = await _seedMatchedTrip(db, vehicleId: vehicleId);
         await _seedInterval(db, tripId: tripId, wayId: 100001);
         // Deliberately NO _seedGeometry call.
 
@@ -1055,24 +1099,27 @@ void main() {
     // onTileFetch surfaces the Stage-1 per-tile fetch progress (the phase that
     // stalls on a cold cache) so the banner shows a live N/M instead of a
     // frozen-looking spinner.
-    test('recompute forwards Stage-1 tile fetch progress via onTileFetch', () async {
-      final tripId = await _seedMatchedTrip(db);
-      await _seedInterval(db, tripId: tripId, wayId: 100001);
-      await _seedGeometry(db, 100001, _fixtureWay().geometry);
+    test(
+      'recompute forwards Stage-1 tile fetch progress via onTileFetch',
+      () async {
+        final tripId = await _seedMatchedTrip(db, vehicleId: vehicleId);
+        await _seedInterval(db, tripId: tripId, wayId: 100001);
+        await _seedGeometry(db, 100001, _fixtureWay().geometry);
 
-      final service = buildService(
-        byLevel: {4: null, 6: null, 8: _regionLevel8(), 9: null, 10: null},
-        ways: [_fixtureWay()],
-      );
+        final service = buildService(
+          byLevel: {4: null, 6: null, 8: _regionLevel8(), 9: null, 10: null},
+          ways: [_fixtureWay()],
+        );
 
-      final events = <(int, int)>[];
-      await service.recompute(
-        onTileFetch: (done, total) => events.add((done, total)),
-      );
-      // The fake reports (n, n) for its single returned tile.
-      expect(events, isNotEmpty);
-      expect(events.last.$1, events.last.$2);
-      expect(events.last.$2, greaterThan(0));
-    });
+        final events = <(int, int)>[];
+        await service.recompute(
+          onTileFetch: (done, total) => events.add((done, total)),
+        );
+        // The fake reports (n, n) for its single returned tile.
+        expect(events, isNotEmpty);
+        expect(events.last.$1, events.last.$2);
+        expect(events.last.$2, greaterThan(0));
+      },
+    );
   });
 }

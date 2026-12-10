@@ -2,6 +2,7 @@ import 'package:auto_explore/features/trips/data/tracking_service_providers.dart
 import 'package:auto_explore/features/trips/domain/live_fix_sample.dart';
 import 'package:auto_explore/features/trips/domain/tracking_service.dart';
 import 'package:auto_explore/features/trips/domain/tracking_state.dart';
+import 'package:auto_explore/features/trips/domain/trip_start_outcome.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// Thin Riverpod adapter over [TrackingService].
@@ -28,7 +29,7 @@ class TrackingNotifier extends Notifier<TrackingState> {
   }
 
   /// Start a manual trip (FAB tap).
-  Future<void> startManual() => _svc.startManual();
+  Future<TripStartOutcome> startManual() => _svc.startManual();
 
   /// Stop the active trip (FAB stop tap).
   Future<void> stopActive() => _svc.stopActive();

@@ -2,6 +2,7 @@ import 'package:auto_explore/features/map/domain/follow_mode.dart';
 import 'package:auto_explore/features/map/presentation/providers/camera_state_provider.dart';
 import 'package:auto_explore/features/map/presentation/widgets/tracking_camera_sync.dart';
 import 'package:auto_explore/features/trips/domain/tracking_state.dart';
+import 'package:auto_explore/features/trips/domain/trip_start_outcome.dart';
 import 'package:auto_explore/features/trips/presentation/providers/tracking_state_provider.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -27,7 +28,7 @@ class _FakeTrackingNotifier extends Notifier<TrackingState>
   }
 
   @override
-  Future<void> startManual() async {}
+  Future<TripStartOutcome> startManual() async => TripStartOutcome.started;
 
   @override
   Future<void> stopActive() async {}

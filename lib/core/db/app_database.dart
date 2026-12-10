@@ -1,5 +1,5 @@
 import 'package:auto_explore/core/db/converters/trip_status_converter.dart';
-import 'package:auto_explore/core/db/daos/coverage_line_cache_dao.dart';
+import 'package:auto_explore/core/db/converters/vehicle_enum_converters.dart';
 import 'package:auto_explore/core/db/daos/driven_way_geometry_dao.dart';
 import 'package:auto_explore/core/db/daos/driven_way_intervals_dao.dart';
 import 'package:auto_explore/core/db/daos/overpass_way_cache_dao.dart';
@@ -7,18 +7,24 @@ import 'package:auto_explore/core/db/daos/pending_road_fetches_dao.dart';
 import 'package:auto_explore/core/db/daos/way_region_attribution_dao.dart';
 import 'package:auto_explore/core/db/tables/app_prefs_table.dart';
 import 'package:auto_explore/core/db/tables/coverage_cache_table.dart';
-import 'package:auto_explore/core/db/tables/coverage_line_cache_table.dart';
 import 'package:auto_explore/core/db/tables/driven_intervals_table.dart';
 import 'package:auto_explore/core/db/tables/driven_way_geometry_table.dart';
+import 'package:auto_explore/core/db/tables/odometer_readings_table.dart';
 import 'package:auto_explore/core/db/tables/overpass_way_cache_table.dart';
 import 'package:auto_explore/core/db/tables/pending_road_fetches_table.dart';
+import 'package:auto_explore/core/db/tables/refuels_table.dart';
 import 'package:auto_explore/core/db/tables/trip_points_table.dart';
 import 'package:auto_explore/core/db/tables/trips_table.dart';
+import 'package:auto_explore/core/db/tables/vehicles_table.dart';
 import 'package:auto_explore/core/db/tables/way_region_attribution_table.dart';
 import 'package:auto_explore/features/trips/domain/elevation.dart';
 // TripStatus is referenced by the Drift-generated app_database.g.dart (part of
 // this library) — the type must be in scope for the part file to compile.
 import 'package:auto_explore/features/trips/domain/trip_status.dart';
+// Vehicle enums are referenced by the generated companions (via the .map()
+// converters), so they must be in scope for the part file to compile.
+import 'package:auto_explore/features/vehicles/domain/fuel_type.dart';
+import 'package:auto_explore/features/vehicles/domain/propulsion_type.dart';
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 
@@ -30,6 +36,12 @@ part 'app_database.g.dart';
 /// trip, run right after `closeTrip` while its points still exist) so both use
 /// identical logic. Only touches rows whose `trip_points` still exist; a trip
 /// with no points is left null.
+/// The exact CREATE statement Drift generated for the v9 `coverage_line_cache`
+/// table (read back from a production v11 database). The table was removed in
+/// v12; this keeps the historic v9 migration step reproducible.
+const String _createCoverageLineCacheV9Sql = '''
+CREATE TABLE IF NOT EXISTS "coverage_line_cache" ("id" INTEGER NOT NULL DEFAULT 1, "lines_json" TEXT NOT NULL, "intervals_revision" INTEGER NOT NULL, "computed_at" INTEGER NOT NULL DEFAULT (CAST(strftime('%s', CURRENT_TIMESTAMP) AS INTEGER)), PRIMARY KEY ("id"))''';
+
 const String backfillTripEndpointsSql = '''
 UPDATE trips SET
   start_lat = (SELECT lat FROM trip_points WHERE trip_id = trips.id ORDER BY seq ASC  LIMIT 1),
@@ -48,15 +60,16 @@ WHERE EXISTS (SELECT 1 FROM trip_points WHERE trip_id = trips.id)''';
     OverpassWayCache,
     PendingRoadFetches,
     WayRegionAttribution,
-    CoverageLineCache,
     DrivenWayGeometry,
+    Vehicles,
+    Refuels,
+    OdometerReadings,
   ],
   daos: [
     DrivenWayIntervalsDao,
     OverpassWayCacheDao,
     PendingRoadFetchesDao,
     WayRegionAttributionDao,
-    CoverageLineCacheDao,
     DrivenWayGeometryDao,
   ],
 )
@@ -64,7 +77,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor]) : super(executor ?? _openConnection());
 
   @override
-  int get schemaVersion => 11;
+  int get schemaVersion => 12;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -117,6 +130,10 @@ class AppDatabase extends _$AppDatabase {
               trips.endLat,
               trips.endLon,
               trips.elevationGainM,
+              // v12: the v3 `vehicle_id` pointed at the OLD (dropped) vehicles
+              // table and was never written — recreate it fresh (null) so the
+              // trip is assigned a real v12 vehicle in the vehicle setup.
+              trips.vehicleId,
             ],
           ),
         );
@@ -183,7 +200,13 @@ class AppDatabase extends _$AppDatabase {
         // one JSON blob, computed once at match/re-match and read instantly on
         // launch — eviction-proof, like way_region_attribution for the %-math.
         // Purely additive; guarded `to >= 9` per the destructive-step convention.
-        await m.createTable(coverageLineCache);
+        //
+        // The table was removed again in v12 (it had no writers since the
+        // per-way geometry cache in v10), so its Dart definition no longer
+        // exists. The CREATE statement below is the exact SQL Drift generated
+        // for it, so stepped migrations through v9..v11 still match the
+        // recorded schema snapshots.
+        await customStatement(_createCoverageLineCacheV9Sql);
       }
       if (from < 10 && to >= 10) {
         // v10 (2026-08-15): durable per-way OSM geometry cache. Resolving
@@ -212,6 +235,30 @@ class AppDatabase extends _$AppDatabase {
           await m.addColumn(trips, trips.elevationGainM);
         }
         await _backfillElevationGain();
+      }
+      if (from < 12 && to >= 12) {
+        // v12 (2026-12-10): vehicles (OdoStat merge). Purely additive for user
+        // data — every trip, point and driven interval is preserved.
+        //   * New tables `vehicles`, `refuels`, `odometer_readings` (+ the
+        //     single-active-vehicle partial unique index).
+        //   * `trips.vehicle_id` (nullable FK, cascade). Existing trips keep a
+        //     null vehicle until the first-launch vehicle setup assigns them.
+        //     Only added here when the v4 `TableMigration` did NOT already
+        //     create it (i.e. for a DB already at v4+).
+        //   * `coverage_cache` is rebuilt with the `(vehicle_id, region_id)`
+        //     key. Its content is derived data (recomputed from
+        //     driven_way_intervals), so dropping it loses nothing.
+        //   * `coverage_line_cache` is dropped (no writers since v10).
+        await m.createTable(vehicles);
+        await m.create(vehiclesSingleActive);
+        await m.createTable(refuels);
+        await m.createTable(odometerReadings);
+        if (from >= 4) {
+          await m.addColumn(trips, trips.vehicleId);
+        }
+        await customStatement('DROP TABLE IF EXISTS coverage_cache');
+        await m.createTable(coverageCache);
+        await customStatement('DROP TABLE IF EXISTS coverage_line_cache');
       }
     },
     beforeOpen: (details) async {

@@ -7,6 +7,7 @@ import 'package:auto_explore/features/onboarding/data/tracking_capability_provid
 import 'package:auto_explore/features/onboarding/data/tracking_capability_repository.dart';
 import 'package:auto_explore/features/onboarding/presentation/onboarding_screen.dart';
 import 'package:auto_explore/features/trips/data/background_geolocation_facade_provider.dart';
+import 'package:auto_explore/features/vehicles/presentation/vehicle_setup_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -52,6 +53,8 @@ Future<FakePermissionService> pumpOnboarding(
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
+        // Schema v12 startup gate: a vehicle exists, no legacy trips.
+        vehicleSetupRequiredCheckProvider.overrideWithValue(() async => false),
         permissionServiceProvider.overrideWithValue(fakeService),
         trackingCapabilityRepositoryProvider.overrideWithValue(capabilityRepo),
         onboardingFlagRepositoryProvider.overrideWithValue(flagRepo),

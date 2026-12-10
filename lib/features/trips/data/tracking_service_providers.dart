@@ -4,6 +4,7 @@ import 'package:auto_explore/features/trips/data/background_geolocation_facade_p
 import 'package:auto_explore/features/trips/data/trips_repository_points_sink.dart';
 import 'package:auto_explore/features/trips/data/trips_repository_providers.dart';
 import 'package:auto_explore/features/trips/domain/tracking_service.dart';
+import 'package:auto_explore/features/vehicles/data/vehicle_providers.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// Provides the [TripsRepositoryPointsSink] adapter that bridges the domain
@@ -46,6 +47,7 @@ final trackingServiceProvider = Provider<TrackingService>((ref) {
     pointsSink: ref.watch(tripsRepositoryPointsSinkProvider),
     roadFetchCoordinator: ref.watch(tripRoadFetchCoordinatorProvider),
     tilePrefetch: ref.watch(liveTilePrefetchServiceProvider),
+    recordingVehicle: () => ref.read(vehiclesDaoProvider).getActive(),
   );
   ref.onDispose(service.dispose);
   return service;

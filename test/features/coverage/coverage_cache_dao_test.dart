@@ -1,18 +1,24 @@
-// Trailblazer Phase 6, Plan 06-01 Task 2 tests: CoverageCacheDao CRUD +
-// invalidation-shaped deletes.
+// CoverageCacheDao — per-vehicle coverage rows (schema v12).
 
 import 'package:auto_explore/core/db/app_database.dart';
 import 'package:auto_explore/features/coverage/data/coverage_cache_dao.dart';
-import 'package:drift/native.dart';
+import 'package:auto_explore/features/vehicles/data/vehicles_dao.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../../helpers/test_database.dart';
 
 void main() {
   late AppDatabase db;
   late CoverageCacheDao dao;
+  late int opelId;
+  late int mercedesId;
+  final now = DateTime(2026, 7, 9, 12);
 
-  setUp(() {
-    db = AppDatabase(NativeDatabase.memory());
+  setUp(() async {
+    db = createInMemoryDatabase();
     dao = CoverageCacheDao(db);
+    opelId = await seedVehicle(db, name: 'Opel');
+    mercedesId = await seedVehicle(db, name: 'Mercedes');
   });
 
   tearDown(() async {
@@ -21,170 +27,190 @@ void main() {
 
   group('CoverageCacheDao', () {
     test('upsert + getByRegionId round-trips all fields', () async {
-      final now = DateTime(2026, 7, 9, 12);
       await dao.upsert(
+        vehicleId: opelId,
         regionId: '62422',
         drivenLengthM: 123.4,
         totalLengthM: 5678.9,
         updatedAt: now,
         extractVersion: 'admin-v1',
+        realTotalLengthM: 9000,
       );
 
-      final row = await dao.getByRegionId('62422');
+      final row = await dao.getByRegionId(
+        vehicleId: opelId,
+        regionId: '62422',
+      );
       expect(row, isNotNull);
-      expect(row!.regionId, '62422');
+      expect(row!.vehicleId, opelId);
+      expect(row.regionId, '62422');
       expect(row.drivenLengthM, 123.4);
       expect(row.totalLengthM, 5678.9);
+      expect(row.realTotalLengthM, 9000);
       expect(row.extractVersion, 'admin-v1');
-      expect(row.invalidationGen, 0);
       expect(
         row.updatedAt.millisecondsSinceEpoch,
         now.millisecondsSinceEpoch,
       );
     });
 
-    test('upsert replaces existing row for same regionId', () async {
-      final now = DateTime(2026, 7, 9, 12);
+    test(
+      'upsert replaces the existing row for the same vehicle+region',
+      () async {
+        await dao.upsert(
+          vehicleId: opelId,
+          regionId: 'DE-BY',
+          drivenLengthM: 100,
+          totalLengthM: 1000,
+          updatedAt: now,
+        );
+        await dao.upsert(
+          vehicleId: opelId,
+          regionId: 'DE-BY',
+          drivenLengthM: 250,
+          totalLengthM: 1200,
+          updatedAt: now,
+        );
+
+        final rows = await db.select(db.coverageCache).get();
+        expect(rows, hasLength(1));
+        expect(rows.single.drivenLengthM, 250);
+        expect(rows.single.totalLengthM, 1200);
+      },
+    );
+
+    test('the same region is stored independently per vehicle', () async {
       await dao.upsert(
-        regionId: 'DE-BY',
-        drivenLengthM: 100,
+        vehicleId: opelId,
+        regionId: 'R1',
+        drivenLengthM: 500,
         totalLengthM: 1000,
         updatedAt: now,
       );
       await dao.upsert(
-        regionId: 'DE-BY',
-        drivenLengthM: 250,
-        totalLengthM: 1200,
-        updatedAt: now,
-        extractVersion: 'admin-v2',
-      );
-
-      final row = await dao.getByRegionId('DE-BY');
-      expect(row!.drivenLengthM, 250);
-      expect(row.totalLengthM, 1200);
-      expect(row.extractVersion, 'admin-v2');
-
-      final count = await db
-          .customSelect('SELECT COUNT(*) AS c FROM coverage_cache')
-          .getSingle();
-      expect(count.read<int>('c'), 1);
-    });
-
-    test('getByRegionId returns null on miss', () async {
-      expect(await dao.getByRegionId('nope'), isNull);
-    });
-
-    test('deleteByRegionIds([]) is a no-op returning 0', () async {
-      final now = DateTime(2026, 7, 9);
-      await dao.upsert(
-        regionId: 'r1',
-        drivenLengthM: 1,
-        totalLengthM: 2,
-        updatedAt: now,
-      );
-
-      expect(await dao.deleteByRegionIds(const []), 0);
-      expect(await dao.getByRegionId('r1'), isNotNull);
-    });
-
-    test('deleteByRegionIds removes exactly the listed rows', () async {
-      final now = DateTime(2026, 7, 9);
-      for (final id in const ['a', 'b', 'c', 'd', 'e']) {
-        await dao.upsert(
-          regionId: id,
-          drivenLengthM: 1,
-          totalLengthM: 2,
-          updatedAt: now,
-        );
-      }
-
-      final deleted = await dao.deleteByRegionIds(const ['a', 'c', 'e']);
-      expect(deleted, 3);
-      expect(await dao.getByRegionId('a'), isNull);
-      expect(await dao.getByRegionId('b'), isNotNull);
-      expect(await dao.getByRegionId('c'), isNull);
-      expect(await dao.getByRegionId('d'), isNotNull);
-      expect(await dao.getByRegionId('e'), isNull);
-    });
-
-    test('deleteAll clears every row and reports the count', () async {
-      final now = DateTime(2026, 7, 9);
-      for (final id in const ['x', 'y', 'z']) {
-        await dao.upsert(
-          regionId: id,
-          drivenLengthM: 1,
-          totalLengthM: 2,
-          updatedAt: now,
-        );
-      }
-
-      expect(await dao.deleteAll(), 3);
-      final count = await db
-          .customSelect('SELECT COUNT(*) AS c FROM coverage_cache')
-          .getSingle();
-      expect(count.read<int>('c'), 0);
-    });
-
-    test('bumpInvalidationGen increments 0 -> 1 -> 2', () async {
-      final now = DateTime(2026, 7, 9);
-      await dao.upsert(
-        regionId: 'DE-BY',
-        drivenLengthM: 100,
+        vehicleId: mercedesId,
+        regionId: 'R1',
+        drivenLengthM: 20,
         totalLengthM: 1000,
         updatedAt: now,
       );
-      expect((await dao.getByRegionId('DE-BY'))!.invalidationGen, 0);
 
-      await dao.bumpInvalidationGen('DE-BY');
-      expect((await dao.getByRegionId('DE-BY'))!.invalidationGen, 1);
-
-      await dao.bumpInvalidationGen('DE-BY');
-      expect((await dao.getByRegionId('DE-BY'))!.invalidationGen, 2);
+      final opelRow = await dao.getByRegionId(
+        vehicleId: opelId,
+        regionId: 'R1',
+      );
+      final mercedesRow = await dao.getByRegionId(
+        vehicleId: mercedesId,
+        regionId: 'R1',
+      );
+      expect(opelRow!.drivenLengthM, 500);
+      expect(mercedesRow!.drivenLengthM, 20);
     });
 
     test(
-      'watchAllWithCoverage filters driven>0 and re-emits on write',
+      'getByRegionId returns null on miss and for another vehicle',
       () async {
-        final now = DateTime(2026, 7, 14);
-        // Row with driven>0 (included) + row with driven==0 (excluded).
         await dao.upsert(
-          regionId: 'r1',
-          drivenLengthM: 500,
-          totalLengthM: 1000,
+          vehicleId: opelId,
+          regionId: 'R1',
+          drivenLengthM: 1,
+          totalLengthM: 1,
           updatedAt: now,
         );
-        await dao.upsert(
-          regionId: 'r2',
-          drivenLengthM: 0,
-          totalLengthM: 1000,
-          updatedAt: now,
+        expect(
+          await dao.getByRegionId(vehicleId: opelId, regionId: 'missing'),
+          isNull,
         );
-
-        final emissions = <List<CoverageCacheData>>[];
-        final sub = dao.watchAllWithCoverage().listen(emissions.add);
-        addTearDown(sub.cancel);
-
-        // First emit: only r1 (driven>0 filter).
-        await _pumpUntil(() => emissions.isNotEmpty);
-        expect(emissions.last.map((r) => r.regionId), ['r1']);
-
-        // Writing a real total for r1 must trigger a re-emit.
-        final before = emissions.length;
-        await dao.writeRealTotalLength(
-          regionId: 'r1',
-          realTotalLengthM: 62638,
-          computedAt: now,
+        expect(
+          await dao.getByRegionId(vehicleId: mercedesId, regionId: 'R1'),
+          isNull,
         );
-        await _pumpUntil(() => emissions.length > before);
-        expect(emissions.last.single.realTotalLengthM, 62638);
       },
     );
-  });
-}
 
-/// Poll a condition on the event loop (Drift stream emits are async).
-Future<void> _pumpUntil(bool Function() cond, {int maxTicks = 50}) async {
-  for (var i = 0; i < maxTicks && !cond(); i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 10));
-  }
+    test(
+      'getAllWithCoverage is vehicle-scoped and skips driven == 0',
+      () async {
+        await dao.upsert(
+          vehicleId: opelId,
+          regionId: 'driven',
+          drivenLengthM: 10,
+          totalLengthM: 100,
+          updatedAt: now,
+        );
+        await dao.upsert(
+          vehicleId: opelId,
+          regionId: 'zero',
+          drivenLengthM: 0,
+          totalLengthM: 100,
+          updatedAt: now,
+        );
+        await dao.upsert(
+          vehicleId: mercedesId,
+          regionId: 'other',
+          drivenLengthM: 10,
+          totalLengthM: 100,
+          updatedAt: now,
+        );
+
+        final opelRows = await dao.getAllWithCoverage(opelId);
+        expect(opelRows.map((r) => r.regionId), ['driven']);
+        final mercedesRows = await dao.getAllWithCoverage(mercedesId);
+        expect(mercedesRows.map((r) => r.regionId), ['other']);
+      },
+    );
+
+    test('watchAllWithCoverage re-emits on writes', () async {
+      final emissions = <List<String>>[];
+      final subscription = dao
+          .watchAllWithCoverage(opelId)
+          .listen((rows) => emissions.add([for (final r in rows) r.regionId]));
+      await pumpEventQueue();
+      await dao.upsert(
+        vehicleId: opelId,
+        regionId: 'R1',
+        drivenLengthM: 5,
+        totalLengthM: 50,
+        updatedAt: now,
+      );
+      await pumpEventQueue();
+      await subscription.cancel();
+
+      expect(emissions.first, isEmpty);
+      expect(emissions.last, ['R1']);
+    });
+
+    test('deleteAll clears every vehicle and reports the count', () async {
+      for (final vehicleId in [opelId, mercedesId]) {
+        await dao.upsert(
+          vehicleId: vehicleId,
+          regionId: 'R1',
+          drivenLengthM: 1,
+          totalLengthM: 1,
+          updatedAt: now,
+        );
+      }
+      expect(await dao.deleteAll(), 2);
+      expect(await db.select(db.coverageCache).get(), isEmpty);
+    });
+
+    test('deleting a vehicle cascades its coverage rows only', () async {
+      for (final vehicleId in [opelId, mercedesId]) {
+        await dao.upsert(
+          vehicleId: vehicleId,
+          regionId: 'R1',
+          drivenLengthM: 1,
+          totalLengthM: 1,
+          updatedAt: now,
+        );
+      }
+      await VehiclesDao(db).deleteVehicleWithData(
+        mercedesId,
+        newActiveVehicleId: opelId,
+      );
+
+      final rows = await db.select(db.coverageCache).get();
+      expect(rows.map((r) => r.vehicleId), [opelId]);
+    });
+  });
 }

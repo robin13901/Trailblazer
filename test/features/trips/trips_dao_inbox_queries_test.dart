@@ -10,10 +10,13 @@ import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/test_database.dart';
+
 void main() {
   late AppDatabase db;
   late TripsInboxDao inboxDao;
   late TripsDao tripsDao;
+  late int vehicleId;
 
   setUp(() async {
     db = AppDatabase(NativeDatabase.memory());
@@ -21,6 +24,7 @@ void main() {
     tripsDao = TripsDao(db);
     // Trigger beforeOpen PRAGMAs (foreign_keys=ON).
     await db.customSelect('SELECT 1').getSingle();
+    vehicleId = await seedVehicle(db);
   });
 
   tearDown(() async {
@@ -35,6 +39,7 @@ void main() {
     double? distanceMeters,
     int? durationSeconds,
     double? elevationGainM,
+    int? forVehicleId,
   }) {
     return db
         .into(db.trips)
@@ -47,6 +52,7 @@ void main() {
             elevationGainM: Value(elevationGainM),
             status: Value(status),
             manuallyStarted: const Value(false),
+            vehicleId: Value(forVehicleId ?? vehicleId),
           ),
         );
   }
@@ -104,7 +110,7 @@ void main() {
       await seedTrip(status: TripStatus.pending);
       await seedTrip(status: TripStatus.rejected);
 
-      final items = await inboxDao.watchInboxTrips().first;
+      final items = await inboxDao.watchInboxTrips(vehicleId).first;
       expect(items, hasLength(2));
       expect(
         items.every((i) => i.status == TripStatus.matched),
@@ -124,7 +130,7 @@ void main() {
       await seedTrip(status: TripStatus.pending);
       await seedTrip(status: TripStatus.rejected);
 
-      final items = await inboxDao.watchHistoryTrips().first;
+      final items = await inboxDao.watchHistoryTrips(vehicleId).first;
       expect(items, hasLength(4));
       expect(
         items.any((i) => i.status == TripStatus.rejected),
@@ -138,10 +144,10 @@ void main() {
       await seedTrip(status: TripStatus.pending);
       await seedTrip(status: TripStatus.matched);
 
-      expect(await inboxDao.watchInFlightCount().first, 1);
+      expect(await inboxDao.watchInFlightCount(vehicleId).first, 1);
 
       await seedTrip(status: TripStatus.pendingRoadData);
-      expect(await inboxDao.watchInFlightCount().first, 2);
+      expect(await inboxDao.watchInFlightCount(vehicleId).first, 2);
     });
   });
 
@@ -149,14 +155,14 @@ void main() {
     test('flips matched → confirmed: leaves inbox, enters history', () async {
       final id = await seedTrip(status: TripStatus.matched);
 
-      expect(await inboxDao.watchInboxTrips().first, hasLength(1));
+      expect(await inboxDao.watchInboxTrips(vehicleId).first, hasLength(1));
 
       await inboxDao.transitionToConfirmed(id);
 
-      final inbox = await inboxDao.watchInboxTrips().first;
+      final inbox = await inboxDao.watchInboxTrips(vehicleId).first;
       expect(inbox.any((i) => i.id == id), isFalse);
 
-      final history = await inboxDao.watchHistoryTrips().first;
+      final history = await inboxDao.watchHistoryTrips(vehicleId).first;
       final row = history.firstWhere((i) => i.id == id);
       expect(row.status, TripStatus.confirmed);
     });
@@ -226,7 +232,7 @@ void main() {
         endedAt: DateTime(2026, 7, 9, 10),
       );
 
-      final items = await inboxDao.watchHistoryTrips().first;
+      final items = await inboxDao.watchHistoryTrips(vehicleId).first;
       final endedAts = items.map((i) => i.endedAt).toList();
       expect(endedAts, [
         DateTime(2026, 7, 9, 12),
@@ -255,7 +261,7 @@ void main() {
         endedAt: DateTime(2026, 7, 9, 13),
       );
 
-      final items = await inboxDao.watchHistoryTrips().first;
+      final items = await inboxDao.watchHistoryTrips(vehicleId).first;
       final ordinalById = {for (final i in items) i.id: i.sequenceNumber};
       expect(ordinalById[first], 1);
       expect(ordinalById[second], 2);
@@ -275,7 +281,7 @@ void main() {
         startedAt: DateTime(2026, 7, 9, 10),
       );
 
-      final items = await inboxDao.watchHistoryTrips().first;
+      final items = await inboxDao.watchHistoryTrips(vehicleId).first;
       final row = items.firstWhere((i) => i.id == confirmed);
       expect(row.sequenceNumber, 2);
     });
@@ -303,7 +309,7 @@ void main() {
       );
 
       final listItem =
-          (await inboxDao.watchHistoryTrips().first).single;
+          (await inboxDao.watchHistoryTrips(vehicleId).first).single;
       expect(listItem.elevationGainM, closeTo(324.5, 1e-9));
 
       final single = await inboxDao.getTripWithIntervalCount(id);
@@ -314,6 +320,50 @@ void main() {
       final id = await seedTrip(status: TripStatus.confirmed);
       final single = await inboxDao.getTripWithIntervalCount(id);
       expect(single!.elevationGainM, isNull);
+    });
+  });
+
+  group('per vehicle (schema v12)', () {
+    test('lists and in-flight count only include the given vehicle', () async {
+      final otherVehicleId = await seedVehicle(db, name: 'Zweitwagen');
+      await seedTrip(status: TripStatus.matched);
+      await seedTrip(status: TripStatus.pending);
+      await seedTrip(status: TripStatus.matched, forVehicleId: otherVehicleId);
+      await seedTrip(status: TripStatus.pending, forVehicleId: otherVehicleId);
+      await seedTrip(status: TripStatus.pending, forVehicleId: otherVehicleId);
+
+      expect(await inboxDao.watchInboxTrips(vehicleId).first, hasLength(1));
+      expect(await inboxDao.watchHistoryTrips(vehicleId).first, hasLength(2));
+      expect(await inboxDao.watchInFlightCount(vehicleId).first, 1);
+      expect(await inboxDao.watchInFlightCount(otherVehicleId).first, 2);
+    });
+
+    test('trip number #N counts per vehicle', () async {
+      final otherVehicleId = await seedVehicle(db, name: 'Zweitwagen');
+      await seedTrip(
+        status: TripStatus.confirmed,
+        startedAt: DateTime(2026, 7),
+        endedAt: DateTime(2026, 7, 1, 1),
+      );
+      final otherFirst = await seedTrip(
+        status: TripStatus.confirmed,
+        startedAt: DateTime(2026, 7, 2),
+        endedAt: DateTime(2026, 7, 2, 1),
+        forVehicleId: otherVehicleId,
+      );
+      final ownSecond = await seedTrip(
+        status: TripStatus.confirmed,
+        startedAt: DateTime(2026, 7, 3),
+        endedAt: DateTime(2026, 7, 3, 1),
+      );
+
+      final own = await inboxDao.watchHistoryTrips(vehicleId).first;
+      expect(own.firstWhere((t) => t.id == ownSecond).sequenceNumber, 2);
+      final other = await inboxDao.watchHistoryTrips(otherVehicleId).first;
+      expect(other.single.id, otherFirst);
+      expect(other.single.sequenceNumber, 1);
+      final single = await inboxDao.getTripWithIntervalCount(ownSecond);
+      expect(single!.sequenceNumber, 2);
     });
   });
 }

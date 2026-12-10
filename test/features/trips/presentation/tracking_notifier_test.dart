@@ -8,12 +8,14 @@ import 'package:auto_explore/features/matching/domain/way_candidate.dart';
 import 'package:auto_explore/features/trips/data/background_geolocation_facade_provider.dart';
 import 'package:auto_explore/features/trips/domain/tracking_state.dart';
 import 'package:auto_explore/features/trips/domain/trip_fix_input.dart';
+import 'package:auto_explore/features/trips/domain/trip_start_outcome.dart';
 import 'package:auto_explore/features/trips/presentation/providers/tracking_state_provider.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../../helpers/fake_background_geolocation_facade.dart';
+import '../../../helpers/test_database.dart';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -79,8 +81,11 @@ void main() {
   late FakeBackgroundGeolocationFacade fakeFacade;
   late AppDatabase db;
 
-  setUp(() {
+  setUp(() async {
     db = AppDatabase(NativeDatabase.memory());
+    // Schema v12: recording needs an active vehicle (production wiring reads
+    // it via vehiclesDaoProvider.getActive).
+    await seedVehicle(db);
     fakeFacade = FakeBackgroundGeolocationFacade();
     container = ProviderContainer(
       overrides: [
@@ -99,6 +104,18 @@ void main() {
   });
 
   group('TrackingNotifier', () {
+    test('startManual() without any vehicle stays idle (noVehicle)', () async {
+      await db.delete(db.vehicles).go();
+      container.read(trackingStateProvider);
+
+      final outcome = await container
+          .read(trackingStateProvider.notifier)
+          .startManual();
+
+      expect(outcome, TripStartOutcome.noVehicle);
+      expect(container.read(trackingStateProvider), isA<TrackingIdle>());
+    });
+
     test('initial state is TrackingIdle', () {
       final state = container.read(trackingStateProvider);
       expect(state, isA<TrackingIdle>());

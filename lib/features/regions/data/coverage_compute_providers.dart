@@ -16,8 +16,8 @@ import 'dart:async';
 
 import 'package:auto_explore/core/db/app_database_providers.dart';
 import 'package:auto_explore/core/db/daos/way_region_attribution_dao.dart';
-import 'package:auto_explore/features/admin/data/admin_region_lookup.dart';
-import 'package:auto_explore/features/admin/data/admin_region_providers.dart';
+import 'package:auto_explore/features/admin/data/admin_region_lookup.dart'
+    show loadAdminBundleBytes;
 import 'package:auto_explore/features/coverage/data/coverage_overlay_providers.dart';
 import 'package:auto_explore/features/coverage/data/coverage_providers.dart';
 import 'package:auto_explore/features/matching/data/matching_providers.dart';
@@ -59,7 +59,6 @@ final coverageComputeServiceProvider = Provider<CoverageComputeService>((ref) {
   return CoverageComputeService(
     intervalsDao: ref.watch(drivenWayIntervalsDaoProvider),
     waySource: ref.watch(wayCandidateSourceProvider),
-    regionLookup: ref.watch(adminRegionLookupProvider),
     cacheDao: ref.watch(coverageCacheDaoProvider),
     tripsDao: ref.watch(tripsDaoProvider),
     totalsLookup: ref.watch(regionTotalsLookupProvider),

@@ -34,6 +34,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:maplibre_gl/maplibre_gl.dart' show LatLngBounds;
 
+import '../../../helpers/test_database.dart';
+
 // ---------------------------------------------------------------------------
 // Call-counting fake resolver — records each resolve() invocation. The overlay
 // provider re-resolves by calling resolve(); counting calls tells us whether
@@ -50,7 +52,10 @@ class _CountingResolver extends DrivenWayGeometryResolver {
   LatLngBounds? lastBounds;
 
   @override
-  Future<CoverageOverlayData> resolve(LatLngBounds unionBounds) async {
+  Future<CoverageOverlayData> resolve(
+    LatLngBounds unionBounds, {
+    required int vehicleId,
+  }) async {
     resolveCalls++;
     lastBounds = unionBounds;
     // Return empty — geometry content is irrelevant to this reactivity test.
@@ -72,6 +77,7 @@ Future<int> _seedMatchedTrip(
   final tripId = await dao.openTrip(
     startedAt: DateTime.now(),
     manuallyStarted: true,
+    vehicleId: await ensureActiveVehicle(dao.attachedDatabase),
   );
   await (dao.attachedDatabase.update(
     dao.trips,

@@ -14,7 +14,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 /// Current Drift schemaVersion. Must match [AppDatabase.schemaVersion].
 /// Updated here whenever the schema version bumps.
-const int kCurrentSchemaVersion = 11;
+const int kCurrentSchemaVersion = 12;
 
 /// Tables required to exist for a Trailblazer backup to be considered valid.
 const Set<String> _requiredTables = kRequiredBackupTables;
@@ -149,7 +149,11 @@ class DriftBackupService implements BackupService {
       return Err(e);
     } on FileSystemException catch (e, st) {
       return Err(
-        StorageError('Restore staging I/O failed: $e', cause: e, stackTrace: st),
+        StorageError(
+          'Restore staging I/O failed: $e',
+          cause: e,
+          stackTrace: st,
+        ),
       );
     } on Object catch (e, st) {
       return Err(DatabaseError('Restore failed: $e', cause: e, stackTrace: st));

@@ -18,6 +18,7 @@ import 'package:auto_explore/features/map/presentation/providers/map_style_loade
 import 'package:auto_explore/features/map/presentation/widgets/live_trail_bridge.dart';
 import 'package:auto_explore/features/trips/domain/live_fix_sample.dart';
 import 'package:auto_explore/features/trips/domain/tracking_state.dart';
+import 'package:auto_explore/features/trips/domain/trip_start_outcome.dart';
 import 'package:auto_explore/features/trips/presentation/providers/tracking_state_provider.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -76,7 +77,7 @@ class _FakeTrackingNotifier extends Notifier<TrackingState>
   void emit(TrackingState next) => state = next;
 
   @override
-  Future<void> startManual() async {}
+  Future<TripStartOutcome> startManual() async => TripStartOutcome.started;
 
   @override
   Future<void> stopActive() async {}

@@ -410,7 +410,7 @@ void main() {
         // threshold, so recovery discards it as a micro-trip).
         final seedResult = await repo.openTrip(
           startedAt: DateTime.now(),
-          manuallyStarted: true,
+          manuallyStarted: true, vehicleId: null,
         );
         final seededTripId = seedResult.when(ok: (v) => v, err: (_) => -1);
         expect(seededTripId, isNot(-1));
@@ -433,7 +433,7 @@ void main() {
         'points → init() finalizes it as a completed trip', () async {
       final seedResult = await repo.openTrip(
         startedAt: DateTime(2026, 1, 1, 12),
-        manuallyStarted: true,
+        manuallyStarted: true, vehicleId: null,
       );
       final seededTripId = seedResult.when(ok: (v) => v, err: (_) => -1);
       expect(seededTripId, isNot(-1));

@@ -48,13 +48,24 @@ Future<TripRegionBreakdown> loadTripRegionBreakdown({
   // EARLIER trips' intervals per way — the "already driven before this trip"
   // mask for the marginal newly-opened computation. "Earlier" = a smaller
   // trip id (autoincrement is chronological, matching the #N ordinal), so a
-  // trip only claims the stretches no PRECEDING trip had driven. A row whose
-  // tripId was SET NULL (its trip was deleted) is treated as earlier context
-  // too — the stretch was driven by some now-removed trip. Built only for the
-  // ways this trip touched.
+  // trip only claims the stretches no PRECEDING trip had driven. Built only
+  // for the ways this trip touched.
+  //
+  // Schema v12: "new" is per vehicle — only earlier trips of the SAME vehicle
+  // mask a stretch (a road first driven with another car is still new for this
+  // one). A trip without a vehicle (legacy, pre-setup) falls back to all
+  // intervals, where a SET-NULL tripId row counts as earlier context too.
   final touchedWays = thisUnionByWay.keys.toSet();
   final earlierByWay = <int, List<Interval>>{};
-  for (final row in await intervalsDao.getAllIntervals()) {
+  final db = intervalsDao.attachedDatabase;
+  final tripRow = await (db.select(
+    db.trips,
+  )..where((t) => t.id.equals(tripId))).getSingleOrNull();
+  final tripVehicleId = tripRow?.vehicleId;
+  final candidateRows = tripVehicleId == null
+      ? await intervalsDao.getAllIntervals()
+      : await intervalsDao.getIntervalsForVehicle(tripVehicleId);
+  for (final row in candidateRows) {
     if (!touchedWays.contains(row.wayId)) continue;
     final otherTripId = row.tripId;
     // Keep only rows from strictly-earlier trips (or orphaned rows). The
@@ -90,16 +101,25 @@ Future<TripRegionBreakdown> loadTripRegionBreakdown({
     }
 
     final thisUnion = thisUnionByWay[wayId]!;
-    final newUnion = subtractIntervals(thisUnion, earlierByWay[wayId] ?? const []);
+    final newUnion = subtractIntervals(
+      thisUnion,
+      earlierByWay[wayId] ?? const [],
+    );
 
     for (final a in attributions) {
       if (a.adminLevel != finestLevel) continue;
-      final drivenOverlap =
-          overlapLengthMeters(thisUnion, a.rangeStartM, a.rangeEndM);
+      final drivenOverlap = overlapLengthMeters(
+        thisUnion,
+        a.rangeStartM,
+        a.rangeEndM,
+      );
       if (drivenOverlap <= 0) continue;
       driven[a.regionId] = (driven[a.regionId] ?? 0) + drivenOverlap;
-      final newOverlap =
-          overlapLengthMeters(newUnion, a.rangeStartM, a.rangeEndM);
+      final newOverlap = overlapLengthMeters(
+        newUnion,
+        a.rangeStartM,
+        a.rangeEndM,
+      );
       if (newOverlap > 0) {
         newMeters[a.regionId] = (newMeters[a.regionId] ?? 0) + newOverlap;
       }

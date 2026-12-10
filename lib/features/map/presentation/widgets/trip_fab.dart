@@ -44,7 +44,20 @@ class _TripFabState extends ConsumerState<TripFab> {
   bool _sawInFlight = false;
 
   void _onStart() {
-    unawaited(ref.read(trackingStateProvider.notifier).startManual());
+    unawaited(_start());
+  }
+
+  /// Starts a recording for the active vehicle; explains a refusal (no
+  /// vehicle / archived vehicle) with a snackbar instead of failing silently.
+  Future<void> _start() async {
+    final outcome = await ref
+        .read(trackingStateProvider.notifier)
+        .startManual();
+    final hint = outcome.userHint;
+    if (hint == null || !mounted) return;
+    ScaffoldMessenger.maybeOf(
+      context,
+    )?.showSnackBar(SnackBar(content: Text(hint)));
   }
 
   void _onStop() {

@@ -20,14 +20,18 @@ class TripsDao extends DatabaseAccessor<AppDatabase> {
   $TripPointsTable get tripPoints => attachedDatabase.tripPoints;
 
   /// Insert a new trip row with status=recording and return the new row id.
+  ///
+  /// [vehicleId] (schema v12) is the vehicle the trip is driven with.
   Future<int> openTrip({
     required DateTime startedAt,
     required bool manuallyStarted,
+    required int? vehicleId,
   }) => into(trips).insert(
     TripsCompanion.insert(
       startedAt: startedAt,
       status: const Value(TripStatus.recording),
       manuallyStarted: Value(manuallyStarted),
+      vehicleId: Value(vehicleId),
     ),
   );
 
@@ -237,7 +241,10 @@ WHERE id = ?1
   ///     → tripsUnionBoundsProvider emits
   ///     → coverageOverlayDataProvider re-calls resolve()
   ///     → 07-06 bridge re-applies GeoJSON overlay
-  Stream<LatLngBounds?> watchUnionBbox() {
+  ///
+  /// [vehicleId] (schema v12) scopes the bbox to one vehicle's trips (the map
+  /// overlay); null spans ALL vehicles (the all-vehicles coverage recompute).
+  Stream<LatLngBounds?> watchUnionBbox({int? vehicleId}) {
     return customSelect(
       '''
 SELECT
@@ -246,7 +253,9 @@ SELECT
   MAX(bbox_max_lat) AS max_lat,
   MAX(bbox_max_lon) AS max_lon
 FROM trips
-WHERE status IN ('matched', 'confirmed')''',
+WHERE status IN ('matched', 'confirmed')
+  AND (?1 IS NULL OR vehicle_id = ?1)''',
+      variables: [Variable<int>(vehicleId)],
       readsFrom: {trips, attachedDatabase.drivenWayIntervals},
     ).watchSingle().map((row) {
       final minLat = row.readNullable<double>('min_lat');

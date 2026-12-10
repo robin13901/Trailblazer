@@ -21,14 +21,19 @@ import 'package:auto_explore/features/admin/data/admin_region_providers.dart';
 import 'package:auto_explore/features/coverage/data/coverage_cache_dao.dart';
 import 'package:auto_explore/features/coverage/data/coverage_providers.dart';
 import 'package:auto_explore/features/map/presentation/providers/live_camera_provider.dart';
+import 'package:auto_explore/features/regions/data/region_totals_lookup.dart';
 import 'package:auto_explore/features/regions/presentation/providers/focus_pill_provider.dart';
 import 'package:auto_explore/features/trips/domain/live_fix_sample.dart';
 import 'package:auto_explore/features/trips/domain/tracking_state.dart';
+import 'package:auto_explore/features/trips/domain/trip_start_outcome.dart';
 import 'package:auto_explore/features/trips/presentation/providers/tracking_state_provider.dart';
+import 'package:auto_explore/features/vehicles/data/vehicle_providers.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:maplibre_gl/maplibre_gl.dart' show CameraPosition, LatLng;
+
+import '../../../helpers/test_database.dart';
 
 // ---------------------------------------------------------------------------
 // Fakes
@@ -95,12 +100,26 @@ Future<AppDatabase> _dbWithCacheRow({required int osmId}) async {
   final db = AppDatabase(NativeDatabase.memory());
   final dao = CoverageCacheDao(db);
   await dao.upsert(
+    vehicleId: await ensureActiveVehicle(db),
     regionId: osmId.toString(),
     drivenLengthM: 264,
     totalLengthM: 1000,
     updatedAt: DateTime(2026, 7, 11),
   );
   return db;
+}
+
+/// Bundled region totals fake — no asset loading.
+class _FakeRegionTotalsLookup extends RegionTotalsLookup {
+  _FakeRegionTotalsLookup(this._totals);
+
+  final Map<String, double>? _totals;
+
+  @override
+  Future<void> ensureLoaded() async {}
+
+  @override
+  double? totalFor(String osmId) => _totals?[osmId];
 }
 
 /// Fake TrackingNotifier that reports a fixed [TrackingState].
@@ -117,7 +136,7 @@ class _FakeTrackingNotifier extends Notifier<TrackingState>
   TrackingState build() => _state;
 
   @override
-  Future<void> startManual() async {}
+  Future<TripStartOutcome> startManual() async => TripStartOutcome.started;
 
   @override
   Future<void> stopActive() async {}
@@ -143,6 +162,8 @@ ProviderContainer _makeContainer({
   required AppDatabase db,
   TrackingState tracking = const TrackingIdle(),
   Stream<LiveFixSample> fixStream = const Stream<LiveFixSample>.empty(),
+  int? activeVehicleId = 1,
+  Map<String, double>? bundledTotals,
 }) {
   return ProviderContainer(
     overrides: [
@@ -151,6 +172,12 @@ ProviderContainer _makeContainer({
       ),
       coverageCacheDaoProvider.overrideWithValue(
         CoverageCacheDao(db),
+      ),
+      // Schema v12: coverage is per vehicle. The seeded rows belong to the
+      // first vehicle (id 1, see ensureActiveVehicle).
+      activeVehicleIdProvider.overrideWithValue(activeVehicleId),
+      regionTotalsLookupProvider.overrideWithValue(
+        _FakeRegionTotalsLookup(bundledTotals),
       ),
       trackingStateProvider.overrideWith(() => _FakeTrackingNotifier(tracking)),
       liveFixProvider.overrideWith((ref) => fixStream),
@@ -237,6 +264,45 @@ void main() {
         final s = c.read(focusPillProvider);
         expect(s.name, 'Grebenhain');
         expect(s.percentLabel, '26,4 %');
+      },
+    );
+
+    test(
+      '2b. per vehicle: a vehicle that never drove here shows 0 % against '
+      'the bundled total',
+      () async {
+        final region = _grebenhainRegion();
+        final c = _makeContainer(
+          resolver: (_, _, level) => level == 8 ? region : null,
+          db: db,
+          activeVehicleId: 2, // no coverage rows for this vehicle
+          bundledTotals: {region.osmId.toString(): 1000},
+        );
+        addTearDown(c.dispose);
+
+        await _pushCamera(c);
+
+        final s = c.read(focusPillProvider);
+        expect(s.name, 'Grebenhain');
+        expect(s.percentLabel, '0,0 %');
+      },
+    );
+
+    test(
+      '2c. no vehicle at all → "—%" placeholder (percentLabel null)',
+      () async {
+        final region = _grebenhainRegion();
+        final c = _makeContainer(
+          resolver: (_, _, level) => level == 8 ? region : null,
+          db: db,
+          activeVehicleId: null,
+          bundledTotals: {region.osmId.toString(): 1000},
+        );
+        addTearDown(c.dispose);
+
+        await _pushCamera(c);
+
+        expect(c.read(focusPillProvider).percentLabel, isNull);
       },
     );
 
@@ -419,6 +485,10 @@ void main() {
               ),
             ),
             coverageCacheDaoProvider.overrideWithValue(dao),
+            activeVehicleIdProvider.overrideWithValue(1),
+            regionTotalsLookupProvider.overrideWithValue(
+              _FakeRegionTotalsLookup(null),
+            ),
             trackingStateProvider.overrideWith(
               () => _FakeTrackingNotifier(const TrackingIdle()),
             ),
@@ -442,6 +512,7 @@ void main() {
         // Now a recompute writes a coverage row for THIS region. The pill must
         // pick up the new % WITHOUT another camera move.
         await dao.upsert(
+          vehicleId: await ensureActiveVehicle(freshDb),
           regionId: region.osmId.toString(),
           drivenLengthM: 264,
           totalLengthM: 1000,

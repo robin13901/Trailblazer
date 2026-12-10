@@ -21,6 +21,8 @@ import 'package:auto_explore/features/startup/data/global_recalc_progress_provid
 import 'package:auto_explore/features/trips/domain/trip_list_item.dart';
 import 'package:auto_explore/features/trips/presentation/providers/inbox_providers.dart';
 import 'package:auto_explore/features/trips/presentation/widgets/history_empty_state.dart';
+import 'package:auto_explore/features/vehicles/data/vehicle_providers.dart';
+import 'package:auto_explore/features/vehicles/presentation/vehicle_setup_screen.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -141,6 +143,8 @@ Future<void> pumpAppAtMapShell(WidgetTester tester) async {
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
+        // Schema v12 startup gate: a vehicle exists, no legacy trips.
+        vehicleSetupRequiredCheckProvider.overrideWithValue(() async => false),
         locationPermissionProvider.overrideWith(
           _FakeLocationPermissionNotifier.new,
         ),
@@ -175,6 +179,11 @@ Future<void> pumpAppAtMapShell(WidgetTester tester) async {
         // In-memory DB so DB-backed providers (map chrome, settings) can
         // render without a real Drift file.
         appDatabaseProvider.overrideWithValue(db),
+        // Schema v12: per-vehicle providers — stub the active vehicle so no
+        // DB-backed stream is opened under fake_async (pending-timer trap).
+        activeVehicleIdProvider.overrideWithValue(1),
+        // Settings (pushed in one test) lists the vehicles — stub the stream.
+        vehiclesProvider.overrideWith((ref) => Stream.value(const <Vehicle>[])),
         // tripsUnionBoundsProvider is a StreamProvider wrapping a Drift watch
         // query. With an in-memory DB now wired, the stream successfully opens
         // and Drift schedules a cleanup timer on dispose, which the test

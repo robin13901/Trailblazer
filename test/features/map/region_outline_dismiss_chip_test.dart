@@ -5,6 +5,7 @@
 import 'package:auto_explore/features/admin/data/admin_region.dart';
 import 'package:auto_explore/features/map/presentation/providers/region_outline_provider.dart';
 import 'package:auto_explore/features/map/presentation/widgets/region_outline_dismiss_chip.dart';
+import 'package:auto_explore/features/vehicles/data/vehicle_providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -23,8 +24,11 @@ AdminRegion _region() => const AdminRegion(
 
 Future<void> _pump(WidgetTester tester) async {
   await tester.pumpWidget(
-    const ProviderScope(
-      child: MaterialApp(
+    ProviderScope(
+      // Schema v12: selection providers watch the active vehicle — stub it so
+      // no real (DB-backed) stream is opened under fake_async.
+      overrides: [activeVehicleIdProvider.overrideWithValue(1)],
+      child: const MaterialApp(
         home: Scaffold(body: RegionOutlineDismissChip()),
       ),
     ),

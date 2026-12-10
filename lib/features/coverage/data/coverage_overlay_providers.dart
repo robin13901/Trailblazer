@@ -14,24 +14,18 @@
 // All plain Provider / StreamProvider — no @Riverpod codegen (STATE 01-01).
 
 import 'package:auto_explore/core/db/app_database_providers.dart';
-import 'package:auto_explore/core/db/daos/coverage_line_cache_dao.dart';
 import 'package:auto_explore/core/db/daos/driven_way_geometry_dao.dart';
 import 'package:auto_explore/core/db/daos/driven_way_intervals_dao.dart';
 import 'package:auto_explore/features/coverage/data/coverage_overlay_data.dart';
 import 'package:auto_explore/features/coverage/data/driven_way_geometry_resolver.dart';
 import 'package:auto_explore/features/trips/data/trips_repository_providers.dart';
+import 'package:auto_explore/features/vehicles/data/vehicle_providers.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:maplibre_gl/maplibre_gl.dart' show LatLngBounds;
 
 /// Singleton [DrivenWayIntervalsDao].
 final drivenWayIntervalsDaoProvider = Provider<DrivenWayIntervalsDao>((ref) {
   return DrivenWayIntervalsDao(ref.watch(appDatabaseProvider));
-});
-
-/// Singleton [CoverageLineCacheDao] — kept for schema v9 compatibility;
-/// no longer actively written by the resolver in v10.
-final coverageLineCacheDaoProvider = Provider<CoverageLineCacheDao>((ref) {
-  return CoverageLineCacheDao(ref.watch(appDatabaseProvider));
 });
 
 /// Singleton [DrivenWayGeometryDao] — durable per-way OSM geometry (v10).
@@ -50,9 +44,12 @@ final drivenWayGeometryResolverProvider = Provider<DrivenWayGeometryResolver>((
   );
 });
 
-/// Reactive stream of the union bounding-box of all matched/confirmed trips.
+/// Reactive stream of the union bounding-box of the ACTIVE vehicle's
+/// matched/confirmed trips (null when it has none, or there is no vehicle).
 final tripsUnionBoundsProvider = StreamProvider<LatLngBounds?>((ref) {
-  return ref.watch(tripsDaoProvider).watchUnionBbox();
+  final vehicleId = ref.watch(activeVehicleIdProvider);
+  if (vehicleId == null) return Stream<LatLngBounds?>.value(null);
+  return ref.watch(tripsDaoProvider).watchUnionBbox(vehicleId: vehicleId);
 });
 
 /// Strictly-monotonic revision of `driven_way_intervals`.
@@ -68,7 +65,8 @@ final drivenWayGeometryRevisionProvider = StreamProvider<int>((ref) {
   return ref.watch(drivenWayGeometryDaoProvider).watchRevision();
 });
 
-/// Reactive coverage overlay data for the map.
+/// Reactive coverage overlay data for the map — the ACTIVE vehicle's line
+/// (schema v12). Switching vehicles re-resolves via [activeVehicleIdProvider].
 ///
 /// Re-resolves on interval writes ([drivenWayIntervalsRevisionProvider]) OR
 /// geometry additions ([drivenWayGeometryRevisionProvider]). The resolver
@@ -76,15 +74,16 @@ final drivenWayGeometryRevisionProvider = StreamProvider<int>((ref) {
 final coverageOverlayDataProvider = StreamProvider<CoverageOverlayData>((
   ref,
 ) async* {
+  final vehicleId = ref.watch(activeVehicleIdProvider);
   final boundsAsync = ref.watch(tripsUnionBoundsProvider);
   ref
     ..watch(drivenWayIntervalsRevisionProvider)
     ..watch(drivenWayGeometryRevisionProvider);
   final bounds = boundsAsync.value;
-  if (bounds == null) {
+  if (vehicleId == null || bounds == null) {
     yield CoverageOverlayData.empty;
     return;
   }
   final resolver = ref.watch(drivenWayGeometryResolverProvider);
-  yield await resolver.resolve(bounds);
+  yield await resolver.resolve(bounds, vehicleId: vehicleId);
 });

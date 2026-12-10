@@ -12,6 +12,13 @@ abstract interface class FilePlatform {
   /// Returns the picked file path, or `null` if the user cancelled.
   Future<String?> pickBackupFile();
 
+  /// Opens the OS document picker for an OdoStat backup (`.odostat`).
+  ///
+  /// Unfiltered on purpose (like OdoStat's own restore picker): the iOS
+  /// document picker greys out extensions without a declared UTI, and the
+  /// importer validates the picked file anyway. Returns null on cancel.
+  Future<String?> pickOdoStatFile();
+
   /// Hands [path] to the OS share sheet (iOS UIActivityViewController /
   /// Android ACTION_SEND).
   ///

@@ -17,6 +17,12 @@ class FakeFilePlatform implements FilePlatform {
   @override
   Future<String?> pickBackupFile() async => pickResult;
 
+  /// Path returned by [pickOdoStatFile]. Null simulates cancellation.
+  String? odoStatPickResult;
+
+  @override
+  Future<String?> pickOdoStatFile() async => odoStatPickResult;
+
   @override
   Future<bool> shareFile(String path, {String? subject}) async {
     sharedPaths.add(path);

@@ -17,10 +17,13 @@ import 'package:auto_explore/features/admin/data/admin_region_providers.dart';
 import 'package:auto_explore/features/coverage/data/coverage_cache_dao.dart';
 import 'package:auto_explore/features/regions/domain/region_coverage.dart';
 import 'package:auto_explore/features/regions/presentation/providers/region_browser_provider.dart';
+import 'package:auto_explore/features/vehicles/data/vehicles_dao.dart';
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../../../helpers/test_database.dart';
 
 // ---------------------------------------------------------------------------
 // Fake AdminRegionLookup
@@ -86,11 +89,13 @@ Future<void> _upsertRow(
   required String regionId,
   required double drivenLengthM,
   required double totalLengthM,
-}) {
-  return db
+  int? vehicleId,
+}) async {
+  await db
       .into(db.coverageCache)
       .insertOnConflictUpdate(
         CoverageCacheCompanion.insert(
+          vehicleId: vehicleId ?? await ensureActiveVehicle(db),
           regionId: regionId,
           drivenLengthM: Value(drivenLengthM),
           totalLengthM: Value(totalLengthM),
@@ -226,10 +231,13 @@ void main() {
         );
 
         // Write the real (bundled) total — the Drift watch must re-emit on its own.
-        await CoverageCacheDao(db).writeRealTotalLength(
+        await CoverageCacheDao(db).upsert(
+          vehicleId: await ensureActiveVehicle(db),
           regionId: '3001',
+          drivenLengthM: 500,
+          totalLengthM: 1000,
+          updatedAt: DateTime(2026, 7, 14),
           realTotalLengthM: 62638,
-          computedAt: DateTime(2026, 7, 14),
         );
 
         final settled = await _readList(
@@ -243,6 +251,78 @@ void main() {
         );
       },
     );
+  });
+
+  group('per vehicle (schema v12)', () {
+    test('switching the active vehicle swaps the region list', () async {
+      final opelId = await ensureActiveVehicle(db);
+      final mercedesId = await seedVehicle(db, name: 'Mercedes');
+      await _upsertRow(
+        db,
+        regionId: '4001',
+        drivenLengthM: 500,
+        totalLengthM: 1000,
+        vehicleId: opelId,
+      );
+      await _upsertRow(
+        db,
+        regionId: '4002',
+        drivenLengthM: 100,
+        totalLengthM: 1000,
+        vehicleId: mercedesId,
+      );
+      final container = ProviderContainer(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          adminRegionLookupProvider.overrideWithValue(
+            _FakeLookup({
+              4001: _region(4001, 8, 'Kleinheubach'),
+              4002: _region(4002, 8, 'Miltenberg'),
+            }),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      final sub = container.listen(regionBrowserProvider, (_, _) {});
+      addTearDown(sub.close);
+
+      final opelList = await _readList(
+        container,
+        until: (r) => r.length == 1 && r.single.osmId == 4001,
+      );
+      expect(opelList.single.osmId, 4001);
+
+      await VehiclesDao(db).setActive(mercedesId);
+      final mercedesList = await _readList(
+        container,
+        until: (r) => r.length == 1 && r.single.osmId == 4002,
+      );
+      expect(mercedesList.single.osmId, 4002);
+    });
+
+    test('a vehicle without coverage shows an empty list', () async {
+      await _upsertRow(
+        db,
+        regionId: '4001',
+        drivenLengthM: 500,
+        totalLengthM: 1000,
+      );
+      final newVehicleId = await seedVehicle(db, name: 'Neu');
+      await VehiclesDao(db).setActive(newVehicleId);
+      final container = ProviderContainer(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          adminRegionLookupProvider.overrideWithValue(
+            _FakeLookup({4001: _region(4001, 8, 'Kleinheubach')}),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      final sub = container.listen(regionBrowserProvider, (_, _) {});
+      addTearDown(sub.close);
+
+      expect(await _readList(container), isEmpty);
+    });
   });
 
   group('regionBrowserFilteredProvider', () {

@@ -179,7 +179,11 @@ class AppPrefs {
   /// line blob: the previous Pass-B guard bug persisted an incomplete Pass-A
   /// result over the complete blob. This recompute refills the tile cache so
   /// the resolver can rebuild the correct complete line blob from scratch.
-  static const int kCurrentCoverageRecomputeVersion = 12;
+  ///
+  /// v13 (2026-12-10): schema v12 rebuilt `coverage_cache` with a
+  /// `(vehicle_id, region_id)` key and dropped its content — the per-vehicle
+  /// aggregate must be recomputed once vehicles are assigned.
+  static const int kCurrentCoverageRecomputeVersion = 13;
 
   /// Version stamp for the one-shot driven_way_geometry backfill migration
   /// (schema v10). Bumped when existing trips need their way geometries

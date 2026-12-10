@@ -32,11 +32,13 @@ import 'dart:async';
 import 'package:auto_explore/features/admin/data/admin_region_providers.dart';
 import 'package:auto_explore/features/coverage/data/coverage_providers.dart';
 import 'package:auto_explore/features/map/presentation/providers/live_camera_provider.dart';
+import 'package:auto_explore/features/regions/data/region_totals_lookup.dart';
 import 'package:auto_explore/features/regions/domain/region_coverage.dart';
 import 'package:auto_explore/features/regions/domain/zoom_level_mapper.dart';
 import 'package:auto_explore/features/trips/domain/live_fix_sample.dart';
 import 'package:auto_explore/features/trips/domain/tracking_state.dart';
 import 'package:auto_explore/features/trips/presentation/providers/tracking_state_provider.dart';
+import 'package:auto_explore/features/vehicles/data/vehicle_providers.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -217,23 +219,43 @@ class FocusPillNotifier extends Notifier<FocusPillState> {
     }
 
     // Coverage cache: PK point-read — very fast.
+    // Coverage is per vehicle (schema v12): read the ACTIVE vehicle's row.
     final cacheDao = ref.read(coverageCacheDaoProvider);
-    final row = await cacheDao.getByRegionId(region.osmId.toString());
+    final vehicleId = ref.read(activeVehicleIdProvider);
+    final row = vehicleId == null
+        ? null
+        : await cacheDao.getByRegionId(
+            vehicleId: vehicleId,
+            regionId: region.osmId.toString(),
+          );
 
     // Denominator MUST match the regions tab (region_browser_provider): prefer
     // the bundled real per-region Kfz total, fall back to the haversine bbox
     // total. Using totalLengthM alone (the fetched-ways haversine sum) inflates
     // the % badly — e.g. Kleinheubach showed 29,1 % on the pill vs the correct
     // 9,8 % on the card (bug 2026-07-17).
-    final total = row?.realTotalLengthM ?? row?.totalLengthM ?? 0;
+    //
+    // No row for an existing vehicle = it never drove in this region (e.g. a
+    // freshly added vehicle): show an honest "0 %" against the bundled total
+    // instead of the "—%" placeholder.
+    final double total;
+    if (row != null) {
+      total = row.realTotalLengthM ?? row.totalLengthM;
+    } else if (vehicleId != null) {
+      final totalsLookup = ref.read(regionTotalsLookupProvider);
+      await totalsLookup.ensureLoaded();
+      total = totalsLookup.totalFor(region.osmId.toString()) ?? 0;
+    } else {
+      total = 0;
+    }
     String? percentLabel;
-    if (row != null && total > 0) {
+    if (total > 0) {
       percentLabel = formatPercent(
-        coveragePercent(row.drivenLengthM, total),
+        coveragePercent(row?.drivenLengthM ?? 0, total),
       );
     }
-    // row == null or total <= 0 → percentLabel stays null →
-    // widget renders "—%" placeholder
+    // total <= 0 (no vehicle, or no known denominator) → percentLabel stays
+    // null → widget renders "—%" placeholder
 
     // Out-of-order guard: only commit if this is still the latest request.
     if (myId != _requestId) return;

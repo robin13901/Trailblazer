@@ -1,11 +1,14 @@
 import 'dart:io' show Platform;
 
 import 'package:auto_explore/app.dart';
+import 'package:auto_explore/core/db/pre_migration_snapshot.dart';
 import 'package:auto_explore/core/errors/domain_error.dart';
 import 'package:auto_explore/core/logging/app_logger.dart';
 import 'package:auto_explore/features/map/data/last_known_location.dart';
 import 'package:auto_explore/features/map/data/tile_provider_config.dart';
 import 'package:auto_explore/features/map/presentation/providers/map_style_provider.dart';
+import 'package:auto_explore/features/settings/data/drift_backup_service.dart'
+    show kCurrentSchemaVersion;
 import 'package:auto_explore/features/settings/data/restore_staging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -58,6 +61,14 @@ Future<void> main() async {
     if (applied) {
       _log.info('Pending backup restore applied on launch.');
     }
+    // Safety copy before Drift migrates an older database (schema v12 = the
+    // vehicles / OdoStat merge). Runs AFTER a pending restore is swapped in, so
+    // a restored older backup is snapshotted too. Never throws.
+    snapshotDatabaseBeforeUpgrade(
+      documentsDir: docsDir.path,
+      databaseFileName: kAppDbFileName,
+      targetSchemaVersion: kCurrentSchemaVersion,
+    );
   } on Object catch (e, st) {
     _log.severe('Pending restore swap failed (keeping current DB)', e, st);
   }

@@ -9,6 +9,8 @@ import 'package:drift/drift.dart' hide isNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../../helpers/test_database.dart';
+
 /// Minimal in-memory [AdminRegionLookup] fake — resolves names from a map and
 /// skips the asset load. Only [ensureLoaded] + [regionByOsmId] are exercised by
 /// the breakdown service.
@@ -53,8 +55,11 @@ void main() {
 
   tearDown(() async => db.close());
 
-  Future<int> seedTrip() =>
-      tripsDao.openTrip(startedAt: DateTime.now(), manuallyStarted: true);
+  Future<int> seedTrip({int? vehicleId}) async => tripsDao.openTrip(
+    startedAt: DateTime.now(),
+    manuallyStarted: true,
+    vehicleId: vehicleId ?? await ensureActiveVehicle(db),
+  );
 
   Future<void> insertInterval({
     required int wayId,
@@ -213,6 +218,33 @@ void main() {
       expect(result.shares.single.drivenMeters, closeTo(500, 1e-6));
       expect(result.shares.single.newMeters, closeTo(0, 1e-6));
     });
+
+    test(
+      'per vehicle: an earlier trip of ANOTHER vehicle does not mask new meters',
+      () async {
+        await ensureActiveVehicle(db); // own (active) vehicle first
+        final otherVehicleId = await seedVehicle(db, name: 'Zweitwagen');
+        final otherVehicleTrip = await seedTrip(vehicleId: otherVehicleId);
+        final ownTrip = await seedTrip();
+        await insertInterval(
+          wayId: 1,
+          tripId: otherVehicleTrip,
+          start: 0,
+          end: 500,
+        );
+        await insertInterval(wayId: 1, tripId: ownTrip, start: 0, end: 500);
+        await attribute(wayId: 1, regionId: '1', level: 8, start: 0, end: 500);
+
+        final result = await loadTripRegionBreakdown(
+          tripId: ownTrip,
+          intervalsDao: intervalsDao,
+          attributionDao: attributionDao,
+          regionLookup: _FakeAdminRegionLookup({1: _region(1, 8, 'Gemeinde')}),
+        );
+        // The road is new for THIS vehicle even though another one drove it.
+        expect(result.shares.single.newMeters, closeTo(500, 1e-6));
+      },
+    );
 
     test('way with no attribution row is skipped (no crash)', () async {
       final trip = await seedTrip();

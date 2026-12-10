@@ -25,7 +25,7 @@ void main() {
         final now = DateTime.now();
         final openResult = await repo.openTrip(
           startedAt: now,
-          manuallyStarted: true,
+          manuallyStarted: true, vehicleId: null,
         );
         expect(openResult.isOk, isTrue);
         final tripId = openResult.when(ok: (v) => v, err: (_) => -1);
@@ -45,7 +45,7 @@ void main() {
       final now = DateTime.now();
       final openResult = await repo.openTrip(
         startedAt: now,
-        manuallyStarted: false,
+        manuallyStarted: false, vehicleId: null,
       );
       final tripId = openResult.when(ok: (v) => v, err: (_) => -1);
 
@@ -95,7 +95,7 @@ void main() {
       final now = DateTime.now();
       final openResult = await repo.openTrip(
         startedAt: now,
-        manuallyStarted: false,
+        manuallyStarted: false, vehicleId: null,
       );
       final tripId = openResult.when(ok: (v) => v, err: (_) => -1);
 
@@ -138,7 +138,7 @@ void main() {
       final now = DateTime.now();
       final openResult = await repo.openTrip(
         startedAt: now,
-        manuallyStarted: false,
+        manuallyStarted: false, vehicleId: null,
       );
       final tripId = openResult.when(ok: (v) => v, err: (_) => -1);
 

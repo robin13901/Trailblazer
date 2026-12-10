@@ -43,20 +43,25 @@ class DrivenWayGeometryResolver {
 
   static final _log = Logger('DrivenWayGeometryResolver');
 
-  /// Resolves all driven ways and returns their geometry CLIPPED to the
-  /// driven union interval(s), one [CoverageWay] per contiguous driven
-  /// sub-segment.
+  /// Resolves the ways driven with [vehicleId] (schema v12: the coverage line
+  /// is per vehicle) and returns their geometry CLIPPED to the driven union
+  /// interval(s), one [CoverageWay] per contiguous driven sub-segment.
   ///
   /// [unionBounds] is kept as a parameter for API compatibility with the
   /// overlay provider — it is no longer used for tile fetching.
   ///
   /// Never throws — degrades to [CoverageOverlayData.empty] on any error.
-  Future<CoverageOverlayData> resolve(LatLngBounds unionBounds) async {
+  Future<CoverageOverlayData> resolve(
+    LatLngBounds unionBounds, {
+    required int vehicleId,
+  }) async {
     try {
-      // 1. Read all driven intervals (way-centric, across all trips) and
-      //    group by wayId, merging overlapping passes into disjoint union
-      //    intervals.
-      final allIntervals = await _intervalsDao.getAllIntervals();
+      // 1. Read the vehicle's driven intervals (way-centric, across all of its
+      //    trips) and group by wayId, merging overlapping passes into disjoint
+      //    union intervals.
+      final allIntervals = await _intervalsDao.getIntervalsForVehicle(
+        vehicleId,
+      );
       if (allIntervals.isEmpty) {
         _log.fine('resolve: no driven intervals — returning empty');
         return CoverageOverlayData.empty;

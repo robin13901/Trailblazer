@@ -1,21 +1,15 @@
-// Trailblazer Phase 6, Plan 06-02 Task 3 tests:
-// TripsInboxRepository — Keep (confirm + invalidate) and Discard (invalidate
-// → delete intervals → delete trip) flows against an in-memory Drift DB with
-// a recording fake CoverageInvalidator + recording DAO subclasses.
+// TripsInboxRepository — Keep (confirm + recompute) and Discard (delete
+// intervals → delete trip → recompute) flows against an in-memory Drift DB with
+// recording DAO subclasses and a recording no-op compute service.
 //
-// Phase 8 (08-02): added _NoopComputeService to satisfy the new required
-// `computeService` constructor parameter. The service is fire-and-forget;
-// these tests do not verify recompute behavior (that is covered by
-// coverage_compute_service_test.dart).
+// 2026-12-10 (schema v12): the bbox-probe CoverageInvalidator was removed —
+// recompute() rebuilds coverage for all vehicles — and the list streams are
+// scoped to one vehicle.
 
 import 'package:auto_explore/core/db/app_database.dart';
 import 'package:auto_explore/core/db/daos/driven_way_intervals_dao.dart';
-import 'package:auto_explore/core/errors/domain_error.dart';
 import 'package:auto_explore/core/errors/result.dart';
-import 'package:auto_explore/features/admin/data/admin_region.dart';
-import 'package:auto_explore/features/admin/data/admin_region_lookup.dart';
 import 'package:auto_explore/features/coverage/data/coverage_cache_dao.dart';
-import 'package:auto_explore/features/coverage/data/coverage_invalidator.dart';
 import 'package:auto_explore/features/matching/data/tile_bbox_math.dart';
 import 'package:auto_explore/features/matching/data/way_candidate_source.dart';
 import 'package:auto_explore/features/matching/domain/way_candidate.dart';
@@ -30,39 +24,7 @@ import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// Records calls into a shared log and returns a canned Result. `invalidateAll`
-/// is unused by the repository under test but must be implemented.
-class _RecordingInvalidator implements CoverageInvalidator {
-  _RecordingInvalidator(this.log, {this.result = const Ok(1)});
-
-  final List<String> log;
-
-  /// Canned result returned by both trip-scoped triggers.
-  Result<int> result;
-
-  int? lastForTripId;
-  int? lastForTripDeleteId;
-
-  @override
-  Future<Result<int>> invalidateForTrip(int tripId) async {
-    log.add('invalidateForTrip');
-    lastForTripId = tripId;
-    return result;
-  }
-
-  @override
-  Future<Result<int>> invalidateForTripDelete(int tripId) async {
-    log.add('invalidateForTripDelete');
-    lastForTripDeleteId = tripId;
-    return result;
-  }
-
-  @override
-  Future<Result<int>> invalidateAll() async {
-    log.add('invalidateAll');
-    return result;
-  }
-}
+import '../../helpers/test_database.dart';
 
 /// Logs `deleteTrip` calls before delegating to the real implementation.
 class _RecordingTripsDao extends TripsDao {
@@ -86,29 +48,6 @@ class _RecordingIntervalsDao extends DrivenWayIntervalsDao {
     log.add('deleteByTrip');
     return super.deleteByTrip(tripId);
   }
-}
-
-/// Minimal fake AdminRegionLookup — always returns null; ensureLoaded is a no-op.
-/// Used to construct _NoopComputeService without loading the real bundle.
-class _NullAdminRegionLookup implements AdminRegionLookup {
-  @override
-  Future<void> ensureLoaded() async {}
-
-  @override
-  Future<AdminRegion?> regionAt(double lat, double lon, int adminLevel) async =>
-      null;
-
-  @override
-  void invalidate() {}
-
-  @override
-  AdminRegion? regionByOsmId(int osmId) => null;
-
-  @override
-  int get regionCount => 0;
-
-  @override
-  int get bundleLoadCount => 0;
 }
 
 /// Minimal fake WayCandidateSource — always returns empty lists.
@@ -152,11 +91,10 @@ Future<List<WayRegionAttributionRow>> _unusedCompute(
 /// Tests for the actual recompute behavior live in
 /// test/features/regions/data/coverage_compute_service_test.dart.
 class _NoopComputeService extends CoverageComputeService {
-  _NoopComputeService(AppDatabase db)
+  _NoopComputeService(AppDatabase db, this.log)
     : super(
         intervalsDao: DrivenWayIntervalsDao(db),
         waySource: _EmptyWayCandidateSource(),
-        regionLookup: _NullAdminRegionLookup(),
         cacheDao: CoverageCacheDao(db),
         tripsDao: TripsDao(db),
         totalsLookup: RegionTotalsLookup(),
@@ -164,11 +102,16 @@ class _NoopComputeService extends CoverageComputeService {
         compute: _unusedCompute,
       );
 
+  final List<String> log;
+
   @override
   Future<Result<int>> recompute({
     CoverageRecomputeProgress? onProgress,
     CoverageRecomputeProgress? onTileFetch,
-  }) async => const Ok(0);
+  }) async {
+    log.add('recompute');
+    return const Ok(0);
+  }
 }
 
 void main() {
@@ -178,6 +121,7 @@ void main() {
   late DrivenWayIntervalsDao intervalsDao;
   late List<String> log;
   late _NoopComputeService computeService;
+  late int vehicleId;
 
   setUp(() async {
     db = AppDatabase(NativeDatabase.memory());
@@ -185,19 +129,17 @@ void main() {
     inboxDao = TripsInboxDao(db);
     tripsDao = _RecordingTripsDao(db, log);
     intervalsDao = _RecordingIntervalsDao(db, log);
-    computeService = _NoopComputeService(db);
+    computeService = _NoopComputeService(db, log);
     // Trigger beforeOpen PRAGMAs (foreign_keys=ON for cascade + SET NULL).
     await db.customSelect('SELECT 1').getSingle();
+    vehicleId = await seedVehicle(db);
   });
 
   tearDown(() async {
     await db.close();
   });
 
-  Future<int> seedTrip({
-    required TripStatus status,
-    bool withBbox = true,
-  }) {
+  Future<int> seedTrip({required TripStatus status, int? forVehicleId}) {
     return db
         .into(db.trips)
         .insert(
@@ -206,10 +148,11 @@ void main() {
             endedAt: Value(DateTime(2026, 7, 9, 9)),
             status: Value(status),
             manuallyStarted: const Value(false),
-            bboxMinLat: Value(withBbox ? 49.79 : null),
-            bboxMinLon: Value(withBbox ? 9.18 : null),
-            bboxMaxLat: Value(withBbox ? 49.80 : null),
-            bboxMaxLon: Value(withBbox ? 9.20 : null),
+            bboxMinLat: const Value(49.79),
+            bboxMinLon: const Value(9.18),
+            bboxMaxLat: const Value(49.80),
+            bboxMaxLon: const Value(9.20),
+            vehicleId: Value(forVehicleId ?? vehicleId),
           ),
         );
   }
@@ -259,141 +202,68 @@ void main() {
     return row.read<int>('c');
   }
 
-  TripsInboxRepository buildRepo(_RecordingInvalidator invalidator) {
+  TripsInboxRepository buildRepo() {
     return TripsInboxRepository(
       inboxDao: inboxDao,
       tripsDao: tripsDao,
       intervalsDao: intervalsDao,
-      invalidator: invalidator,
       computeService: computeService,
     );
   }
 
   group('confirmTrip', () {
-    test(
-      'flips matched → confirmed AND invalidates once with the tripId',
-      () async {
-        final id = await seedTrip(status: TripStatus.matched);
-        final invalidator = _RecordingInvalidator(log);
-        final repo = buildRepo(invalidator);
+    test('flips matched → confirmed and triggers one recompute', () async {
+      final id = await seedTrip(status: TripStatus.matched);
 
-        final result = await repo.confirmTrip(id);
-        expect(result.isOk, isTrue);
-        expect(await statusOf(id), TripStatus.confirmed);
-        expect(invalidator.lastForTripId, id);
-        expect(
-          log.where((c) => c == 'invalidateForTrip').length,
-          1,
-        );
-      },
-    );
+      final result = await buildRepo().confirmTrip(id);
+      expect(result.isOk, isTrue);
+      expect(await statusOf(id), TripStatus.confirmed);
+      expect(log, ['recompute']);
+    });
 
-    test(
-      'invalidator error → status flip STILL succeeds, error swallowed',
-      () async {
-        final id = await seedTrip(status: TripStatus.matched);
-        final invalidator = _RecordingInvalidator(
-          log,
-          result: const Err(UnknownError('boom')),
-        );
-        final repo = buildRepo(invalidator);
+    test('non-matched trip: flip is an idempotent no-op', () async {
+      final id = await seedTrip(status: TripStatus.pending);
 
-        final result = await repo.confirmTrip(id);
-        expect(result.isOk, isTrue);
-        expect(await statusOf(id), TripStatus.confirmed);
-      },
-    );
-
-    test(
-      'non-matched trip: flip is idempotent no-op, invalidator still called',
-      () async {
-        final id = await seedTrip(status: TripStatus.pending);
-        final invalidator = _RecordingInvalidator(log);
-        final repo = buildRepo(invalidator);
-
-        final result = await repo.confirmTrip(id);
-        expect(result.isOk, isTrue);
-        // transitionToConfirmed writes confirmed unconditionally; the point
-        // is that the invalidator is invoked regardless (both idempotent).
-        expect(invalidator.lastForTripId, id);
-      },
-    );
+      final result = await buildRepo().confirmTrip(id);
+      expect(result.isOk, isTrue);
+      expect(log, ['recompute']);
+    });
   });
 
   group('discardTrip', () {
-    test(
-      'call ordering: invalidateForTripDelete → deleteByTrip → deleteTrip',
-      () async {
-        final id = await seedTrip(status: TripStatus.matched);
-        await seedIntervals(id, 3);
-        final invalidator = _RecordingInvalidator(log);
-        final repo = buildRepo(invalidator);
+    test('call ordering: deleteByTrip → deleteTrip → recompute', () async {
+      final id = await seedTrip(status: TripStatus.matched);
+      await seedIntervals(id, 3);
 
-        final result = await repo.discardTrip(id);
-        expect(result.isOk, isTrue);
-        expect(log, ['invalidateForTripDelete', 'deleteByTrip', 'deleteTrip']);
-      },
-    );
+      final result = await buildRepo().discardTrip(id);
+      expect(result.isOk, isTrue);
+      expect(log, ['deleteByTrip', 'deleteTrip', 'recompute']);
+    });
 
     test('deletes intervals + trip with no orphans left', () async {
       final id = await seedTrip(status: TripStatus.matched);
       await seedIntervals(id, 3);
-      final repo = buildRepo(_RecordingInvalidator(log));
 
-      await repo.discardTrip(id);
+      await buildRepo().discardTrip(id);
 
       expect(await orphanIntervalCount(), 0);
       expect(await tripCount(id), 0);
     });
-
-    test(
-      'invalidator error → discard STILL deletes (error swallowed)',
-      () async {
-        final id = await seedTrip(status: TripStatus.matched);
-        await seedIntervals(id, 2);
-        final invalidator = _RecordingInvalidator(
-          log,
-          result: const Err(UnknownError('boom')),
-        );
-        final repo = buildRepo(invalidator);
-
-        final result = await repo.discardTrip(id);
-        // A cache-invalidation hiccup must NOT strand the card: the delete
-        // proceeds and the trip is gone (regression for the 2026-07-10
-        // "Discard does nothing" report — invalidation was OOM-failing behind
-        // the 43 MB admin parse and aborting the delete).
-        expect(result.isOk, isTrue);
-        expect(await tripCount(id), 0);
-        expect(await orphanIntervalCount(), 0);
-        // The deletes were still issued despite the invalidation error.
-        expect(log, ['invalidateForTripDelete', 'deleteByTrip', 'deleteTrip']);
-      },
-    );
-
-    test(
-      'fail-matched trip (bbox null): invalidator Ok(0), delete completes',
-      () async {
-        final id = await seedTrip(status: TripStatus.matched, withBbox: false);
-        final invalidator = _RecordingInvalidator(log, result: const Ok(0));
-        final repo = buildRepo(invalidator);
-
-        final result = await repo.discardTrip(id);
-        expect(result.isOk, isTrue);
-        expect(await tripCount(id), 0);
-      },
-    );
   });
 
   group('stream pass-throughs', () {
-    test('watchInboxItems / watchHistoryItems / watchInFlightCount', () async {
+    test('streams are scoped to the given vehicle', () async {
+      final otherVehicleId = await seedVehicle(db, name: 'Zweitwagen');
       await seedTrip(status: TripStatus.matched);
       await seedTrip(status: TripStatus.confirmed);
       await seedTrip(status: TripStatus.pending);
-      final repo = buildRepo(_RecordingInvalidator(log));
+      await seedTrip(status: TripStatus.matched, forVehicleId: otherVehicleId);
+      final repo = buildRepo();
 
-      expect(await repo.watchInboxItems().first, hasLength(1));
-      expect(await repo.watchHistoryItems().first, hasLength(3));
-      expect(await repo.watchInFlightCount().first, 1);
+      expect(await repo.watchInboxItems(vehicleId).first, hasLength(1));
+      expect(await repo.watchHistoryItems(vehicleId).first, hasLength(3));
+      expect(await repo.watchInFlightCount(vehicleId).first, 1);
+      expect(await repo.watchHistoryItems(otherVehicleId).first, hasLength(1));
     });
   });
 }

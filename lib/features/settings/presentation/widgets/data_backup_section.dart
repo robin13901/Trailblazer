@@ -3,6 +3,8 @@ import 'package:auto_explore/features/settings/data/backup_service.dart';
 import 'package:auto_explore/features/settings/data/backup_service_provider.dart';
 import 'package:auto_explore/features/settings/data/file_platform.dart';
 import 'package:auto_explore/features/settings/data/file_platform_provider.dart';
+import 'package:auto_explore/features/vehicles/data/vehicle_providers.dart';
+import 'package:auto_explore/features/vehicles/presentation/vehicle_setup_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -26,6 +28,38 @@ class DataBackupSection extends ConsumerStatefulWidget {
 class _DataBackupSectionState extends ConsumerState<DataBackupSection> {
   bool _exporting = false;
   bool _restoring = false;
+  bool _importingOdoStat = false;
+
+  bool get _busy => _exporting || _restoring || _importingOdoStat;
+
+  // ── OdoStat import ──────────────────────────────────────────────────────────
+
+  /// Imports an OdoStat backup (vehicles, refuels, odometer readings). Safe to
+  /// repeat: rows already imported are skipped by their OdoStat id.
+  Future<void> _onTapImportOdoStat() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final path = await ref.read(filePlatformProvider).pickOdoStatFile();
+    if (path == null || !mounted) return;
+    setState(() => _importingOdoStat = true);
+    try {
+      final result = await ref
+          .read(odoStatImportServiceProvider)
+          .importFile(path);
+      if (!mounted) return;
+      switch (result) {
+        case Ok(:final value):
+          messenger.showSnackBar(
+            SnackBar(content: Text(describeOdoStatImport(value))),
+          );
+        case Err(:final error):
+          messenger.showSnackBar(
+            SnackBar(content: Text('Import fehlgeschlagen: ${error.message}')),
+          );
+      }
+    } finally {
+      if (mounted) setState(() => _importingOdoStat = false);
+    }
+  }
 
   // ── Export ──────────────────────────────────────────────────────────────────
 
@@ -166,7 +200,7 @@ class _DataBackupSectionState extends ConsumerState<DataBackupSection> {
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
               : const Icon(Icons.backup_outlined),
-          onTap: (_exporting || _restoring) ? null : _onTapExport,
+          onTap: _busy ? null : _onTapExport,
         ),
 
         // Restore tile
@@ -182,7 +216,25 @@ class _DataBackupSectionState extends ConsumerState<DataBackupSection> {
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
               : const Icon(Icons.restore_outlined),
-          onTap: (_exporting || _restoring) ? null : _onTapRestore,
+          onTap: _busy ? null : _onTapRestore,
+        ),
+
+        // OdoStat import tile
+        ListTile(
+          key: const Key('settings-import-odostat'),
+          title: const Text('Aus OdoStat importieren'),
+          subtitle: const Text(
+            'Übernimmt Fahrzeuge, Tankvorgänge und Kilometerstände aus einer '
+            'OdoStat-Sicherung',
+          ),
+          trailing: _importingOdoStat
+              ? const SizedBox(
+                  width: 24,
+                  height: 24,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.file_download_outlined),
+          onTap: _busy ? null : _onTapImportOdoStat,
         ),
       ],
     );
