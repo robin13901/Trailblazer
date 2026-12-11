@@ -23,6 +23,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:meta/meta.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 
 import '../../../helpers/fake_tracking_notifier.dart';
 import '../../../helpers/test_database.dart';
@@ -47,6 +49,9 @@ void main() {
   late _MockComputeService computeService;
 
   setUp(() async {
+    // The Kilometer list reads its interpolation toggle from AppPrefs.
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.empty();
     db = createInMemoryDatabase();
     dao = VehiclesDao(db);
     computeService = _MockComputeService();
@@ -94,6 +99,14 @@ void main() {
         GoRoute(
           path: '/vehicle-setup',
           builder: (_, _) => const Text('setup-route'),
+        ),
+        GoRoute(
+          path: '/refuels/stats',
+          builder: (_, _) => const Text('refuel-stats-route'),
+        ),
+        GoRoute(
+          path: '/odometer/stats',
+          builder: (_, _) => const Text('odometer-stats-route'),
         ),
       ],
     );
@@ -381,6 +394,21 @@ void main() {
       expect(find.textContaining('45,50 €'), findsNothing);
     });
 
+    dbTestWidgets('the stats button opens the Tanken analysis — also for an '
+        'archived vehicle', (tester) async {
+      await dbWork(tester, () => seedVehicle(db, name: 'Opel', archived: true));
+      await pumpScreen(tester, const RefuelsScreen());
+
+      await tester.tap(find.byKey(const Key('vehicle-feature-stats')));
+      await settle(tester);
+      expect(find.text('refuel-stats-route'), findsOneWidget);
+    });
+
+    dbTestWidgets('no stats button without a vehicle', (tester) async {
+      await pumpScreen(tester, const RefuelsScreen());
+      expect(find.byKey(const Key('vehicle-feature-stats')), findsNothing);
+    });
+
     dbTestWidgets('invalid amounts are rejected', (tester) async {
       await dbWork(tester, () => seedVehicle(db, name: 'Opel'));
       await pumpScreen(tester, const RefuelsScreen());
@@ -443,6 +471,94 @@ void main() {
 
       expect(find.text('168.000 km'), findsOneWidget);
       expect(find.textContaining('+8.000 km'), findsOneWidget);
+    });
+
+    Future<int> seedReadings(
+      WidgetTester tester,
+      List<(int, int)> readings,
+    ) async {
+      final opelId = await dbWork(tester, () => seedVehicle(db, name: 'Opel'));
+      for (final (date, value) in readings) {
+        await dbWork(
+          tester,
+          () => dao.insertOdometerReading(
+            OdometerReadingsCompanion.insert(
+              date: date,
+              vehicleId: opelId,
+              value: value,
+            ),
+          ),
+        );
+      }
+      return opelId;
+    }
+
+    dbTestWidgets('month-starts: real 1st highlighted, gaps interpolated and '
+        'read-only', (tester) async {
+      await seedReadings(tester, [(20260101, 160000), (20260315, 166000)]);
+      await pumpScreen(tester, const OdometerScreen());
+
+      expect(
+        find.byIcon(Icons.event_available),
+        findsOneWidget,
+        reason: '1 Jan is a real month-start reading',
+      );
+      final interpolated = find.byKey(
+        const Key('odometer-interpolated-20260301'),
+      );
+      expect(interpolated, findsOneWidget);
+      expect(
+        find.byKey(const Key('odometer-interpolated-20260201')),
+        findsOneWidget,
+      );
+      expect(find.text('01.03.2026 · interpoliert'), findsOneWidget);
+      expect(tester.widget<ListTile>(interpolated).onTap, isNull);
+      expect(
+        find.ancestor(of: interpolated, matching: find.byType(Dismissible)),
+        findsNothing,
+      );
+      // The real delta still spans the previous REAL reading.
+      expect(find.textContaining('+6.000 km'), findsOneWidget);
+
+      await tester.tap(interpolated);
+      await settle(tester);
+      expect(find.byKey(const Key('odometer-form-save')), findsNothing);
+    });
+
+    dbTestWidgets('toggle hides and shows the interpolated rows', (
+      tester,
+    ) async {
+      await seedReadings(tester, [(20260115, 1000), (20260315, 3000)]);
+      await pumpScreen(tester, const OdometerScreen());
+      expect(find.textContaining('interpoliert'), findsNWidgets(2));
+
+      await tester.tap(find.byKey(const Key('odometer-interpolation-toggle')));
+      await settle(tester);
+      expect(find.textContaining('interpoliert'), findsNothing);
+
+      await tester.tap(find.byKey(const Key('odometer-interpolation-toggle')));
+      await settle(tester);
+      expect(find.textContaining('interpoliert'), findsNWidgets(2));
+    });
+
+    dbTestWidgets('no toggle with fewer than two readings', (tester) async {
+      await seedReadings(tester, [(20260115, 1000)]);
+      await pumpScreen(tester, const OdometerScreen());
+      expect(
+        find.byKey(const Key('odometer-interpolation-toggle')),
+        findsNothing,
+      );
+    });
+
+    dbTestWidgets('the stats button opens the Kilometer analysis', (
+      tester,
+    ) async {
+      await seedReadings(tester, [(20260115, 1000)]);
+      await pumpScreen(tester, const OdometerScreen());
+
+      await tester.tap(find.byKey(const Key('vehicle-feature-stats')));
+      await settle(tester);
+      expect(find.text('odometer-stats-route'), findsOneWidget);
     });
 
     dbTestWidgets('adds a reading', (tester) async {

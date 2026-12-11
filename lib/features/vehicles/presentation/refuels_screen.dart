@@ -6,6 +6,7 @@ import 'package:auto_explore/features/vehicles/presentation/widgets/refuel_form_
 import 'package:auto_explore/features/vehicles/presentation/widgets/vehicle_list_scaffold.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 /// Refuels / charges of the ACTIVE vehicle (`/refuels`, from the More pane).
 /// Archived vehicles are read-only: no add, no edit, no delete.
@@ -29,6 +30,7 @@ class RefuelsScreen extends ConsumerWidget {
           : vehicle.name,
       addTooltip: 'Eintrag hinzufügen',
       onAdd: canAdd ? () => RefuelFormSheet.show(context) : null,
+      onStats: vehicle == null ? null : () => context.push('/refuels/stats'),
       body: refuels.isEmpty
           ? EmptyListHint(
               icon: Icons.local_gas_station_outlined,

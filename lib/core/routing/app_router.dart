@@ -6,6 +6,8 @@ import 'package:auto_explore/features/regions/presentation/regions_screen.dart';
 import 'package:auto_explore/features/settings/presentation/settings_screen.dart';
 import 'package:auto_explore/features/trips/presentation/trips_screen.dart';
 import 'package:auto_explore/features/vehicles/presentation/odometer_screen.dart';
+import 'package:auto_explore/features/vehicles/presentation/odometer_stats_screen.dart';
+import 'package:auto_explore/features/vehicles/presentation/refuel_stats_screen.dart';
 import 'package:auto_explore/features/vehicles/presentation/refuels_screen.dart';
 import 'package:auto_explore/features/vehicles/presentation/vehicle_setup_screen.dart';
 import 'package:auto_explore/features/vehicles/presentation/vehicles_screen.dart';
@@ -101,6 +103,19 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/odometer',
         pageBuilder: (context, state) =>
             swipeBackPage(state, const OdometerScreen()),
+      ),
+      // Analysis pages (2026-12-11), pushed from the stats button of the
+      // Tanken / Kilometer lists. Flat top-level routes so back pops to the
+      // list (and from there to the origin tab with the More pane open).
+      GoRoute(
+        path: '/refuels/stats',
+        pageBuilder: (context, state) =>
+            swipeBackPage(state, const RefuelStatsScreen()),
+      ),
+      GoRoute(
+        path: '/odometer/stats',
+        pageBuilder: (context, state) =>
+            swipeBackPage(state, const OdometerStatsScreen()),
       ),
       // Dev-only REN-04 stress harness (Plan 07-07). Loads 50k synthetic ways
       // through the production coverage overlay and measures P90 frame time.

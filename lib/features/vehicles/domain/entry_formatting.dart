@@ -83,3 +83,12 @@ int? parseKilometers(String raw) {
   if (text.isEmpty) return null;
   return int.tryParse(text);
 }
+
+/// Consumption per 100 km: `6.54` → `6,5 l/100 km` / `6,5 kWh/100 km`.
+String formatConsumption(double value, {required bool electric}) =>
+    '${formatDecimalDe(value, fractionDigits: 1)} '
+    '${electric ? 'kWh' : 'l'}/100 km';
+
+/// Rounded kilometres for computed (fractional) distances: `1234.6` →
+/// `1.235 km`.
+String formatKilometersRounded(double value) => formatKilometers(value.round());

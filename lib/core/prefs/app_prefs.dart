@@ -297,6 +297,19 @@ class AppPrefs {
   Future<void> setUndrivenPreset(CoverageColorPreset p) =>
       _prefs.setString(kUndrivenPreset, p.name);
 
+  /// SharedPreferences key: show the interpolated month-start rows in the
+  /// Kilometer list (toggle top-right, remembered per device, 2026-12-11).
+  static const String kShowInterpolatedOdometer = 'show_interpolated_odometer';
+
+  /// Whether the Kilometer list shows interpolated month-start rows. Defaults
+  /// to true when never set.
+  Future<bool> getShowInterpolatedOdometer() async =>
+      await _prefs.getBool(kShowInterpolatedOdometer) ?? true;
+
+  /// Persists the interpolated-rows toggle of the Kilometer list.
+  Future<void> setShowInterpolatedOdometer({required bool show}) =>
+      _prefs.setBool(kShowInterpolatedOdometer, show);
+
   // ── API keys (never committed to source — stored on-device only) ─────────
 
   /// SharedPreferences key for the user's NextGIS Overpass API key.

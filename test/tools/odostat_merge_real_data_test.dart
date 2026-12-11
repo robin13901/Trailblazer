@@ -15,6 +15,8 @@
 //      reproduces the OLD global coverage exactly (same regions, same driven
 //      metres); the second vehicle has no coverage and no trips.
 //   4. Deleting the other vehicle leaves the Opel untouched.
+//   5. Analysis stats (interpolated month-starts, Ø km, refuel KPIs) compute
+//      sanely on the Opel's real entries — printed for a manual check.
 
 @Timeout(Duration(minutes: 10))
 library;
@@ -35,6 +37,10 @@ import 'package:auto_explore/features/settings/data/drift_backup_service.dart'
 import 'package:auto_explore/features/trips/data/trips_dao.dart';
 import 'package:auto_explore/features/vehicles/data/odostat_import_service.dart';
 import 'package:auto_explore/features/vehicles/data/vehicles_dao.dart';
+import 'package:auto_explore/features/vehicles/domain/calendar_month.dart';
+import 'package:auto_explore/features/vehicles/domain/odometer_timeline.dart';
+import 'package:auto_explore/features/vehicles/domain/stats_range.dart';
+import 'package:auto_explore/features/vehicles/domain/vehicle_stats_calculator.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -233,5 +239,82 @@ void main() {
       await CoverageCacheDao(db).getAllWithCoverage(opel.id),
       hasLength(oldCoverage.length),
     );
+  });
+
+  test('5. analysis stats on the real entries', () async {
+    final vehiclesDao = VehiclesDao(db);
+    final opel = (await vehiclesDao.getByName('Opel Astra'))!;
+    final readings = await (db.select(
+      db.odometerReadings,
+    )..where((row) => row.vehicleId.equals(opel.id))).get();
+    final refuels = await (db.select(
+      db.refuels,
+    )..where((row) => row.vehicleId.equals(opel.id))).get();
+    final timeline = OdometerTimeline.fromPoints([
+      for (final reading in readings)
+        OdometerPoint(date: reading.date, value: reading.value),
+    ]);
+    final refuelPoints = [
+      for (final refuel in refuels)
+        RefuelPoint(
+          date: refuel.date,
+          cost: refuel.cost,
+          amount: refuel.amount,
+        ),
+    ];
+    final realDates = {for (final reading in readings) reading.date};
+    final monthStarts = timeline.monthStarts();
+    for (final start in monthStarts) {
+      expect(isMonthStartDate(start.date), isTrue);
+      expect(realDates.contains(start.date), isFalse);
+      expect(start.date, greaterThan(timeline.firstDate!));
+    }
+    // Dev tool: manual sanity output.
+    // ignore: avoid_print
+    print(
+      'odometer: ${readings.length} readings '
+      '(${readings.where((reading) => isMonthStartDate(reading.date)).length}'
+      ' on the 1st), ${monthStarts.length} interpolated month-starts: '
+      '${monthStarts.map((start) => '${start.date}=${start.value}').join(', ')}',
+    );
+    final today = DateTime.now();
+    for (final range in StatsRange.values) {
+      final odometerStats = computeOdometerStats(
+        timeline: timeline,
+        refuels: refuelPoints,
+        range: range,
+        today: today,
+        initialMileage: opel.initialMileage,
+      );
+      final refuelStats = computeRefuelStats(
+        refuels: refuelPoints,
+        range: range,
+        today: today,
+      );
+      final kpis = refuelStats.kpis;
+      // Dev tool: manual sanity output.
+      // ignore: avoid_print
+      print(
+        '${range.label}: ${odometerStats.months.length} months, '
+        'Ø km/Monat ${odometerStats.averageKilometersPerMonth?.round()}, '
+        'seit Erwerb ${odometerStats.totalKilometersSinceAcquisition}, '
+        'Ø Verbrauch ${odometerStats.averageConsumption?.toStringAsFixed(2)} '
+        '| refuels ${kpis.count}, ${kpis.totalCost.toStringAsFixed(2)} €, '
+        '${kpis.totalAmount.toStringAsFixed(2)} l, Ø Tage '
+        '${kpis.averageDaysBetween?.toStringAsFixed(1)}, weekdays '
+        '${refuelStats.weekdayCounts}',
+      );
+      // Dev tool: manual sanity output.
+      // ignore: avoid_print
+      print(
+        '  km/Monat: ${[for (final distance in odometerStats.distances) '${distance.month.year % 100}/${distance.month.month}:${distance.kilometers.round()}${distance.isComplete ? '' : '*'}'].join(' ')}',
+      );
+      // Dev tool: manual sanity output.
+      // ignore: avoid_print
+      print(
+        '  l/100km: ${[for (final value in odometerStats.consumptionPerMonth) value?.toStringAsFixed(1) ?? '-'].join(' ')}',
+      );
+      expect(refuelStats.costPerMonth, hasLength(refuelStats.months.length));
+    }
   });
 }

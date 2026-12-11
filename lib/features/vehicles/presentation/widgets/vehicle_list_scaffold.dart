@@ -20,6 +20,8 @@ class VehicleListScaffold extends StatelessWidget {
     this.subtitle,
     this.onAdd,
     this.addTooltip,
+    this.onStats,
+    this.actions,
     super.key,
   });
 
@@ -30,6 +32,12 @@ class VehicleListScaffold extends StatelessWidget {
   /// Null hides the add button (e.g. archived / no vehicle).
   final VoidCallback? onAdd;
   final String? addTooltip;
+
+  /// Opens the analysis page; null hides the stats button (bottom-left).
+  final VoidCallback? onStats;
+
+  /// App-bar actions (top-right), e.g. the interpolation toggle.
+  final List<Widget>? actions;
 
   @override
   Widget build(BuildContext context) {
@@ -42,6 +50,7 @@ class VehicleListScaffold extends StatelessWidget {
         // Title + vehicle-name subtitle centred on every platform (Android
         // defaults to left-aligned).
         centerTitle: true,
+        actions: actions,
         title: subtitle == null
             ? Text(title)
             : Column(
@@ -54,10 +63,22 @@ class VehicleListScaffold extends StatelessWidget {
       ),
       // The add button is the same round glass button as the stats buttons on
       // the Trips / Regions tabs, in the same bottom-right slot (12 dp from the
-      // edge, bottom inset like the map chrome row).
+      // edge, bottom inset like the map chrome row). The analysis button
+      // mirrors it bottom-left.
       body: Stack(
         children: [
           Positioned.fill(child: body),
+          if (onStats != null)
+            Positioned(
+              left: kBottomChromeSideInset,
+              bottom: bottomChromeRowInset(context),
+              child: GlassActionButton(
+                key: const Key('vehicle-feature-stats'),
+                icon: Icons.bar_chart,
+                label: 'Analyse',
+                onTap: onStats,
+              ),
+            ),
           if (onAdd != null)
             Positioned(
               right: kBottomChromeSideInset,
@@ -80,6 +101,11 @@ EdgeInsets listPaddingBelowAppBar(BuildContext context) => EdgeInsets.only(
   top: MediaQuery.paddingOf(context).top + kToolbarHeight + 8,
   bottom: 96,
 );
+
+/// List padding of the analysis pages: below the frosted app bar, 16 dp at
+/// the sides.
+EdgeInsets statsPagePadding(BuildContext context) =>
+    listPaddingBelowAppBar(context).copyWith(left: 16, right: 16);
 
 /// Centered placeholder for empty lists.
 class EmptyListHint extends StatelessWidget {
