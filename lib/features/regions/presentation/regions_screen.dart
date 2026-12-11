@@ -3,7 +3,8 @@
 // browser: a search field + lazy ListView of RegionCards sorted % descending.
 //
 // Spec (CONTEXT.md + Plan 08-05):
-//   - No AppBar — renders inside the map shell Stack (opaque Scaffold masks map).
+//   - No AppBar — renders inside the map shell Stack (opaque Scaffold masks map);
+//     the search header is frosted/translucent and the list scrolls beneath it.
 //   - Search TextField at top, bound to regionSearchQueryProvider.
 //   - Body: regionBrowserProvider.when(loading, error, data)
 //     → regionBrowserFilteredProvider → ListView.builder of RegionCard.
@@ -11,6 +12,7 @@
 //     no search hits → "Keine Treffer".
 //   - withValues(alpha:) only; package imports only.
 
+import 'package:auto_explore/core/theme/frosted_app_bar_background.dart';
 import 'package:auto_explore/features/map/presentation/widgets/bottom_nav_shell.dart';
 import 'package:auto_explore/features/regions/domain/region_coverage.dart';
 import 'package:auto_explore/features/regions/presentation/providers/region_browser_provider.dart';
@@ -30,25 +32,53 @@ class RegionsScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // `bottom: false` lets the list scroll all the way to the physical bottom
-    // edge (under the floating nav pill, iOS-style) instead of stopping at the
-    // home-indicator inset — the list's own bottom padding keeps the last card
-    // clear of the pill (see _RegionList). This removes the dead strip the user
-    // reported below the last row (2026-10-18).
-    return const Scaffold(
-      body: SafeArea(
-        bottom: false,
-        child: Column(
-          children: [
-            _SearchBar(),
-            Divider(height: 1),
-            Expanded(child: _BrowserBody()),
-          ],
-        ),
+    // The list fills the whole screen and scrolls UNDER a translucent, frosted
+    // header (search bar + divider) — the same look as the frosted app bars
+    // elsewhere (user request 2026-12-11). The header keeps its previous
+    // position and contents; the list reserves its height as top padding.
+    //
+    // No bottom SafeArea: the list scrolls all the way to the physical bottom
+    // edge (under the floating nav pill, iOS-style); its own bottom padding
+    // keeps the last card clear of the pill (see _RegionList, 2026-10-18).
+    return Scaffold(
+      body: Stack(
+        children: [
+          const Positioned.fill(child: _BrowserBody()),
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: Stack(
+              children: [
+                const Positioned.fill(child: FrostedAppBarBackground()),
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox(height: MediaQuery.paddingOf(context).top),
+                    const SizedBox(
+                      height: _kSearchBarHeight,
+                      child: _SearchBar(),
+                    ),
+                    const Divider(height: 1),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
 }
+
+/// Height of the search-bar row inside the frosted header (48 dp field +
+/// 8 dp above and below, as before the header became translucent).
+const double _kSearchBarHeight = 64;
+
+/// Total height of the frosted header (status bar + search row + divider):
+/// the top inset every body state must reserve so nothing starts beneath it.
+double _headerInset(BuildContext context) =>
+    MediaQuery.paddingOf(context).top + _kSearchBarHeight + 1;
 
 /// Top bar: the search field plus the ascending/descending toggle and the
 /// glass sort-attribute menu (user request 2026-10-18).
@@ -58,7 +88,7 @@ class _SearchBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return const Padding(
-      padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      padding: EdgeInsets.symmetric(horizontal: 16),
       child: Row(
         children: [
           Expanded(child: _SearchField()),
@@ -153,8 +183,14 @@ class _BrowserBody extends ConsumerWidget {
     return ref
         .watch(regionBrowserProvider)
         .when(
-          loading: () => const Center(child: CircularProgressIndicator()),
-          error: (e, _) => _ErrorBody(message: '$e'),
+          loading: () => Padding(
+            padding: EdgeInsets.only(top: _headerInset(context)),
+            child: const Center(child: CircularProgressIndicator()),
+          ),
+          error: (error, _) => Padding(
+            padding: EdgeInsets.only(top: _headerInset(context)),
+            child: _ErrorBody(message: '$error'),
+          ),
           data: (_) {
             // Use the filtered provider; it reads regionBrowserProvider
             // from cache, so no extra async hop.
@@ -175,18 +211,24 @@ class _RegionList extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (list.isEmpty) {
-      return _EmptyState(queryIsEmpty: searchQuery.trim().isEmpty);
+      return Padding(
+        padding: EdgeInsets.only(top: _headerInset(context)),
+        child: _EmptyState(queryIsEmpty: searchQuery.trim().isEmpty),
+      );
     }
     final criterion = ref.watch(
       regionSortProvider.select((sort) => sort.criterion),
     );
-    // With the Scaffold's `SafeArea(bottom: false)` the list extends to the
-    // physical bottom edge, so the pill clearance must also cover the
-    // home-indicator inset (previously handled by SafeArea). The last card
-    // still parks just above the floating pill.
+    // The list extends to the physical edges: the top padding clears the
+    // frosted header it scrolls beneath, the bottom padding covers the pill
+    // clearance plus the home-indicator inset. The last card still parks just
+    // above the floating pill.
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     return ListView.builder(
-      padding: EdgeInsets.only(bottom: kBottomNavClearance + bottomInset),
+      padding: EdgeInsets.only(
+        top: _headerInset(context),
+        bottom: kBottomNavClearance + bottomInset,
+      ),
       itemCount: list.length,
       itemBuilder: (context, i) {
         final region = list[i];

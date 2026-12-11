@@ -4,6 +4,7 @@ import 'package:auto_explore/core/db/app_database_providers.dart';
 import 'package:auto_explore/core/db/daos/driven_way_geometry_dao.dart';
 import 'package:auto_explore/core/db/daos/driven_way_intervals_dao.dart';
 import 'package:auto_explore/core/errors/result.dart';
+import 'package:auto_explore/core/l10n/app_locale.dart';
 import 'package:auto_explore/core/prefs/app_prefs.dart';
 import 'package:auto_explore/core/routing/app_router.dart';
 import 'package:auto_explore/core/theme/app_theme.dart';
@@ -299,6 +300,9 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
       title: 'Trailblazer',
       theme: AppTheme.light,
       darkTheme: AppTheme.dark,
+      locale: kAppLocale,
+      supportedLocales: kAppSupportedLocales,
+      localizationsDelegates: kAppLocalizationsDelegates,
       routerConfig: router,
     );
   }

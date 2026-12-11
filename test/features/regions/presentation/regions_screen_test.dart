@@ -11,6 +11,7 @@
 //
 // ProviderScope overrides: regionBrowserProvider returns a fixed list.
 
+import 'package:auto_explore/core/theme/frosted_app_bar_background.dart';
 import 'package:auto_explore/features/regions/domain/region_coverage.dart';
 import 'package:auto_explore/features/regions/presentation/providers/region_browser_provider.dart';
 import 'package:auto_explore/features/regions/presentation/regions_screen.dart';
@@ -205,5 +206,30 @@ void main() {
       expect(find.text('60,0 %'), findsNothing);
       expect(find.text('0,4'), findsOneWidget);
     });
+  });
+
+  testWidgets('search header is frosted and the list scrolls beneath it', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_buildApp(regions: _kRegions));
+    await tester.pumpAndSettle();
+
+    final headerBackground = find.byType(FrostedAppBarBackground);
+    expect(headerBackground, findsOneWidget);
+    expect(find.byType(TextField), findsOneWidget);
+
+    // The search field sits inside the frosted header.
+    final headerRect = tester.getRect(headerBackground);
+    final fieldRect = tester.getRect(find.byType(TextField));
+    expect(headerRect.contains(fieldRect.center), isTrue);
+
+    // The list fills the screen (scrolls under the header) but its first card
+    // starts below the header.
+    final listRect = tester.getRect(find.byType(ListView));
+    expect(listRect.top, 0);
+    expect(
+      tester.getTopLeft(find.text('Kleinheubach')).dy,
+      greaterThan(headerRect.bottom),
+    );
   });
 }

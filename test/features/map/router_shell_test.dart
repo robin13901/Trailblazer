@@ -2,6 +2,7 @@ import 'package:auto_explore/app.dart';
 import 'package:auto_explore/core/db/app_database.dart';
 import 'package:auto_explore/core/db/app_database_providers.dart';
 import 'package:auto_explore/core/prefs/app_prefs.dart';
+import 'package:auto_explore/core/routing/app_router.dart';
 import 'package:auto_explore/features/admin/data/admin_bundle_refresher.dart';
 import 'package:auto_explore/features/admin/data/admin_region_providers.dart';
 import 'package:auto_explore/features/coverage/data/coverage_overlay_providers.dart';
@@ -9,6 +10,7 @@ import 'package:auto_explore/features/coverage/data/coverage_providers.dart';
 import 'package:auto_explore/features/map/data/tile_provider_config.dart';
 import 'package:auto_explore/features/map/presentation/providers/location_permission_provider.dart';
 import 'package:auto_explore/features/map/presentation/providers/map_style_provider.dart';
+import 'package:auto_explore/features/map/presentation/providers/more_pane_open_provider.dart';
 import 'package:auto_explore/features/map/presentation/widgets/bottom_nav_shell.dart';
 import 'package:auto_explore/features/map/presentation/widgets/focus_area_pill.dart';
 import 'package:auto_explore/features/onboarding/data/onboarding_flag_repository.dart';
@@ -22,6 +24,8 @@ import 'package:auto_explore/features/trips/domain/trip_list_item.dart';
 import 'package:auto_explore/features/trips/presentation/providers/inbox_providers.dart';
 import 'package:auto_explore/features/trips/presentation/widgets/history_empty_state.dart';
 import 'package:auto_explore/features/vehicles/data/vehicle_providers.dart';
+import 'package:auto_explore/features/vehicles/presentation/odometer_screen.dart';
+import 'package:auto_explore/features/vehicles/presentation/providers/vehicle_entry_providers.dart';
 import 'package:auto_explore/features/vehicles/presentation/vehicle_setup_screen.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -184,6 +188,13 @@ Future<void> pumpAppAtMapShell(WidgetTester tester) async {
         activeVehicleIdProvider.overrideWithValue(1),
         // Settings (pushed in one test) lists the vehicles — stub the stream.
         vehiclesProvider.overrideWith((ref) => Stream.value(const <Vehicle>[])),
+        // The Kilometer screen (pushed from the More pane in one test) reads
+        // the active vehicle + its readings — stub both streams so no Drift
+        // watch is opened (pending-timer trap).
+        activeVehicleProvider.overrideWith((ref) => Stream.value(null)),
+        activeVehicleOdometerReadingsProvider.overrideWith(
+          (ref) => Stream.value(const <OdometerReading>[]),
+        ),
         // tripsUnionBoundsProvider is a StreamProvider wrapping a Drift watch
         // query. With an in-memory DB now wired, the stream successfully opens
         // and Drift schedules a cleanup timer on dispose, which the test
@@ -346,5 +357,48 @@ void main() {
       // credits (Protomaps / OSM). Content beneath will grow in Phase 10.
       expect(find.text('ÜBER'), findsOneWidget);
     });
+
+    testWidgets(
+      'More pane: a destination opened from Trips returns to Trips with the '
+      'pane still open',
+      (tester) async {
+        await pumpAppAtMapShell(tester);
+        await tester.tap(find.text('Fahrten'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('more-button')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('more-pane')), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('more-pane-/odometer')));
+        await tester.pumpAndSettle();
+        expect(find.byType(OdometerScreen), findsOneWidget);
+
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(OdometerScreen)),
+        );
+        expect(container.read(morePaneOpenProvider), isTrue);
+
+        container.read(appRouterProvider).pop();
+        await tester.pumpAndSettle();
+
+        expect(find.byType(OdometerScreen), findsNothing);
+        expect(
+          container.read(appRouterProvider).state.matchedLocation,
+          '/trips',
+        );
+        expect(find.byType(HistoryEmptyState), findsOneWidget);
+        expect(find.byKey(const Key('more-pane')), findsOneWidget);
+        // Bottom chrome stays hidden until the pane is dismissed.
+        expect(find.byType(BottomNavShell), findsNothing);
+
+        // Android back closes the pane instead of leaving the screen.
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(container.read(morePaneOpenProvider), isFalse);
+        expect(find.byType(BottomNavShell), findsOneWidget);
+        expect(find.byType(HistoryEmptyState), findsOneWidget);
+      },
+    );
   });
 }

@@ -8,8 +8,11 @@ import 'package:auto_explore/features/map/presentation/map_screen.dart';
 import 'package:auto_explore/features/map/presentation/providers/live_trail_applier.dart';
 import 'package:auto_explore/features/map/presentation/providers/location_permission_provider.dart';
 import 'package:auto_explore/features/map/presentation/providers/map_style_provider.dart';
+import 'package:auto_explore/features/map/presentation/providers/more_pane_open_provider.dart';
 import 'package:auto_explore/features/map/presentation/widgets/bottom_nav_shell.dart';
 import 'package:auto_explore/features/map/presentation/widgets/focus_area_pill.dart';
+import 'package:auto_explore/features/map/presentation/widgets/map_widget.dart';
+import 'package:auto_explore/features/map/presentation/widgets/recenter_button.dart';
 import 'package:auto_explore/features/map/presentation/widgets/settings_glass_button.dart';
 import 'package:auto_explore/features/map/presentation/widgets/trip_fab.dart';
 import 'package:auto_explore/features/matching/data/matching_providers.dart';
@@ -18,6 +21,7 @@ import 'package:auto_explore/features/trips/domain/tracking_state.dart';
 import 'package:auto_explore/features/trips/domain/trip_start_outcome.dart';
 import 'package:auto_explore/features/trips/presentation/providers/inbox_providers.dart';
 import 'package:auto_explore/features/trips/presentation/providers/tracking_state_provider.dart';
+import 'package:auto_explore/features/trips/presentation/widgets/live_tracking_panel.dart';
 import 'package:auto_explore/features/vehicles/data/vehicle_providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -301,6 +305,56 @@ void main() {
 
         // BottomNavShell is present (from _LocalBottomNav).
         expect(find.byType(BottomNavShell), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'open More pane hides the bottom chrome and freezes the map without '
+      'remounting it',
+      (tester) async {
+        await pumpMapScreen(tester);
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(MapScreen)),
+        );
+        final mapElementBefore = tester.element(find.byType(MapWidget));
+
+        IgnorePointer mapIgnorePointer() => tester.widget<IgnorePointer>(
+          find
+              .ancestor(
+                of: find.byType(MapWidget),
+                matching: find.byType(IgnorePointer),
+              )
+              .first,
+        );
+        expect(mapIgnorePointer().ignoring, isFalse);
+
+        container.read(morePaneOpenProvider.notifier).open();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+
+        expect(find.byKey(const Key('more-pane')), findsOneWidget);
+        expect(find.byType(BottomNavShell), findsNothing);
+        expect(find.byType(TripFab), findsNothing);
+        expect(find.byKey(const Key('more-button')), findsNothing);
+        expect(find.byType(LiveTrackingPanel), findsNothing);
+        expect(find.byType(RecenterButton), findsNothing);
+        expect(mapIgnorePointer().ignoring, isTrue);
+        expect(
+          tester.element(find.byType(MapWidget)),
+          same(mapElementBefore),
+          reason: 'toggling the pane must never remount the map',
+        );
+
+        // The first tap anywhere only closes the pane; the chrome returns.
+        await tester.tap(find.byKey(const Key('more-pane-barrier')));
+        await tester.pump();
+
+        expect(container.read(morePaneOpenProvider), isFalse);
+        expect(find.byKey(const Key('more-pane')), findsNothing);
+        expect(find.byType(BottomNavShell), findsOneWidget);
+        expect(find.byType(TripFab), findsOneWidget);
+        expect(mapIgnorePointer().ignoring, isFalse);
+        expect(tester.element(find.byType(MapWidget)), same(mapElementBefore));
       },
     );
   });

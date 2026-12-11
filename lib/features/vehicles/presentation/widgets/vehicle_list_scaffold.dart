@@ -39,10 +39,13 @@ class VehicleListScaffold extends StatelessWidget {
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         flexibleSpace: const FrostedAppBarBackground(),
+        // Title + vehicle-name subtitle centred on every platform (Android
+        // defaults to left-aligned).
+        centerTitle: true,
         title: subtitle == null
             ? Text(title)
             : Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(title),
                   Text(subtitle!, style: textTheme.bodySmall),

@@ -21,7 +21,7 @@ class ActiveVehicleSection extends ConsumerWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
           child: DropdownButtonFormField<int>(
             key: ValueKey('active-vehicle-$activeId-${vehicles.length}'),
             initialValue: vehicles.any((v) => v.id == activeId)

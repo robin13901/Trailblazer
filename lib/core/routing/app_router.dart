@@ -9,10 +9,25 @@ import 'package:auto_explore/features/vehicles/presentation/odometer_screen.dart
 import 'package:auto_explore/features/vehicles/presentation/refuels_screen.dart';
 import 'package:auto_explore/features/vehicles/presentation/vehicle_setup_screen.dart';
 import 'package:auto_explore/features/vehicles/presentation/vehicles_screen.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+
+/// Page for a pushed top-level screen that must support the iOS edge-swipe
+/// back gesture (More-pane destinations, 2026-12-11).
+///
+/// iOS: a [CupertinoPage] — slide transition + interactive swipe-back.
+/// Elsewhere: a [NoTransitionPage] (instant swap, like `/settings`; Android
+/// uses the system back button / gesture instead).
+///
+/// Public so later routes (e.g. the Tanken / Kilometer stats pages) reuse it.
+Page<void> swipeBackPage(GoRouterState state, Widget child) {
+  if (defaultTargetPlatform == TargetPlatform.iOS) {
+    return CupertinoPage<void>(key: state.pageKey, child: child);
+  }
+  return NoTransitionPage<void>(key: state.pageKey, child: child);
+}
 
 /// Top-level GoRouter.
 ///
@@ -63,7 +78,8 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       // Vehicles / OdoStat merge (2026-12-10): first-launch vehicle setup and
       // the More-pane destinations. Top-level (above the shell) like
-      // /settings, with the same instant transition.
+      // /settings. Setup keeps the instant transition; the More-pane
+      // destinations use [swipeBackPage] so the iOS edge-swipe back works.
       GoRoute(
         path: '/vehicle-setup',
         pageBuilder: (context, state) => NoTransitionPage(
@@ -73,24 +89,18 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/vehicles',
-        pageBuilder: (context, state) => NoTransitionPage(
-          key: state.pageKey,
-          child: const VehiclesScreen(),
-        ),
+        pageBuilder: (context, state) =>
+            swipeBackPage(state, const VehiclesScreen()),
       ),
       GoRoute(
         path: '/refuels',
-        pageBuilder: (context, state) => NoTransitionPage(
-          key: state.pageKey,
-          child: const RefuelsScreen(),
-        ),
+        pageBuilder: (context, state) =>
+            swipeBackPage(state, const RefuelsScreen()),
       ),
       GoRoute(
         path: '/odometer',
-        pageBuilder: (context, state) => NoTransitionPage(
-          key: state.pageKey,
-          child: const OdometerScreen(),
-        ),
+        pageBuilder: (context, state) =>
+            swipeBackPage(state, const OdometerScreen()),
       ),
       // Dev-only REN-04 stress harness (Plan 07-07). Loads 50k synthetic ways
       // through the production coverage overlay and measures P90 frame time.

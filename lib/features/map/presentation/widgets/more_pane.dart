@@ -1,8 +1,10 @@
 import 'dart:async';
 
+import 'package:auto_explore/features/map/presentation/providers/more_pane_open_provider.dart';
 import 'package:auto_explore/features/map/presentation/widgets/glass_action_button.dart';
 import 'package:auto_explore/features/map/presentation/widgets/glass_pill.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 /// One destination in the More pane.
@@ -42,80 +44,88 @@ const List<MorePaneDestination> kMorePaneDestinations = [
 ];
 
 /// Round glass "more" button that sits left of the bottom nav pill (mirroring
-/// the trip FAB on the right) and opens the [MorePane].
-class MoreButton extends StatelessWidget {
-  const MoreButton({
-    required this.size,
-    required this.paneBottomOffset,
-    required this.paneLeftOffset,
-    this.frosted = false,
-    super.key,
-  });
+/// the trip FAB on the right) and opens the More pane via
+/// [morePaneOpenProvider]; `MapScreen` then layers a [MorePaneLayer] on top.
+class MoreButton extends ConsumerWidget {
+  const MoreButton({required this.size, this.frosted = false, super.key});
 
   /// Diameter — the same as the trip FAB.
   final double size;
-
-  /// Distance from the screen bottom to the pane's bottom edge (just above
-  /// the button row).
-  final double paneBottomOffset;
-
-  /// Left edge of the pane (aligned with the button).
-  final double paneLeftOffset;
 
   /// Blur + stronger tint over scrolling lists; never over the map.
   final bool frosted;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     return GlassActionButton(
       key: const Key('more-button'),
       icon: Icons.more_horiz,
       label: 'Mehr',
       frosted: frosted,
-      onTap: () => showMorePane(
-        context,
-        bottomOffset: paneBottomOffset,
-        leftOffset: paneLeftOffset,
-        frosted: frosted,
-      ),
+      onTap: () => ref.read(morePaneOpenProvider.notifier).open(),
     );
   }
 }
 
-/// Opens the More pane anchored bottom-left above the More button. Tapping
-/// outside closes it; tapping a destination closes it and pushes the route.
-Future<void> showMorePane(
-  BuildContext context, {
-  required double bottomOffset,
-  required double leftOffset,
-  bool frosted = false,
-}) {
-  return showGeneralDialog<void>(
-    context: context,
-    barrierDismissible: true,
-    barrierLabel: 'Schließen',
-    barrierColor: Colors.black.withValues(alpha: 0.12),
-    transitionDuration: const Duration(milliseconds: 160),
-    pageBuilder: (dialogContext, _, _) => MorePane(
-      bottomOffset: bottomOffset,
-      leftOffset: leftOffset,
-      frosted: frosted,
-      onSelected: (destination) {
-        Navigator.of(dialogContext).pop();
-        unawaited(context.push(destination.route));
-      },
-    ),
-    transitionBuilder: (_, animation, _, child) => FadeTransition(
-      opacity: animation,
-      child: ScaleTransition(
-        alignment: Alignment.bottomLeft,
-        scale: Tween<double>(begin: 0.92, end: 1).animate(
-          CurvedAnimation(parent: animation, curve: Curves.easeOutCubic),
+/// Full-screen layer shown while the More pane is open (XFin-style,
+/// 2026-12-11): a light dim barrier plus the [MorePane] anchored flush where
+/// the More button sits (pane bottom-left == button bottom-left).
+///
+/// - Tapping anywhere outside the pane closes it (the first tap ONLY closes —
+///   the map beneath is frozen by `MapScreen` while the pane is open).
+/// - Selecting a destination pushes its route WITHOUT closing, so coming back
+///   (back button / iOS edge swipe) shows the origin tab with the pane still
+///   open.
+/// - Fades + scales in from the bottom-left once on mount; returning from a
+///   pushed destination does not replay it (the layer stays mounted beneath).
+class MorePaneLayer extends ConsumerWidget {
+  const MorePaneLayer({
+    required this.bottomOffset,
+    required this.leftOffset,
+    this.frosted = false,
+    super.key,
+  });
+
+  /// Distance from the screen bottom to the pane's bottom edge (= the More
+  /// button's bottom edge).
+  final double bottomOffset;
+
+  /// Left edge of the pane (= the More button's left edge).
+  final double leftOffset;
+
+  /// Blur + stronger tint over scrolling lists; never over the map.
+  final bool frosted;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: GestureDetector(
+            key: const Key('more-pane-barrier'),
+            behavior: HitTestBehavior.opaque,
+            onTap: () => ref.read(morePaneOpenProvider.notifier).close(),
+            child: ColoredBox(color: Colors.black.withValues(alpha: 0.12)),
+          ),
         ),
-        child: child,
-      ),
-    ),
-  );
+        Positioned.fill(
+          child: TweenAnimationBuilder<double>(
+            tween: Tween<double>(begin: 0, end: 1),
+            duration: const Duration(milliseconds: 160),
+            curve: Curves.easeOutCubic,
+            builder: (context, progress, _) => MorePane(
+              bottomOffset: bottomOffset,
+              leftOffset: leftOffset,
+              frosted: frosted,
+              appearProgress: progress,
+              onSelected: (destination) =>
+                  unawaited(context.push(destination.route)),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 /// The pane itself: a tinted glass card with a grid of destinations (icon
@@ -127,6 +137,7 @@ class MorePane extends StatelessWidget {
     required this.onSelected,
     this.destinations = kMorePaneDestinations,
     this.frosted = false,
+    this.appearProgress = 1,
     super.key,
   });
 
@@ -135,6 +146,10 @@ class MorePane extends StatelessWidget {
   final ValueChanged<MorePaneDestination> onSelected;
   final List<MorePaneDestination> destinations;
   final bool frosted;
+
+  /// Entrance animation progress, 0 → 1: fades in and scales up from the
+  /// pane's bottom-left corner (where the More button sits).
+  final double appearProgress;
 
   @override
   Widget build(BuildContext context) {
@@ -147,41 +162,61 @@ class MorePane extends StatelessWidget {
           left: leftOffset,
           bottom: bottomOffset,
           width: paneWidth,
-          child: Material(
-            type: MaterialType.transparency,
-            child: GlassPill(
-              key: const Key('more-pane'),
-              frosted: frosted,
-              borderRadius: 28,
-              padding: const EdgeInsets.all(8),
-              child: GridView.count(
-                shrinkWrap: true,
-                crossAxisCount: 3,
-                physics: const NeverScrollableScrollPhysics(),
-                children: [
-                  for (final destination in destinations)
-                    InkWell(
-                      key: Key('more-pane-${destination.route}'),
-                      borderRadius: BorderRadius.circular(16),
-                      onTap: () => onSelected(destination),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(destination.icon, color: colorScheme.primary),
-                          const SizedBox(height: 6),
-                          FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text(
-                              destination.label,
-                              maxLines: 1,
-                              style: Theme.of(context).textTheme.labelMedium
-                                  ?.copyWith(fontWeight: FontWeight.w600),
+          child: Opacity(
+            opacity: appearProgress.clamp(0.0, 1.0),
+            child: Transform.scale(
+              alignment: Alignment.bottomLeft,
+              scale: 0.92 + 0.08 * appearProgress,
+              // Swallows taps on the pane's own background (gaps between /
+              // around the tiles) so they don't fall through to the dismiss
+              // barrier — a transparency Material doesn't absorb hits.
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                excludeFromSemantics: true,
+                onTap: () {},
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: GlassPill(
+                    key: const Key('more-pane'),
+                    frosted: frosted,
+                    borderRadius: 28,
+                    padding: const EdgeInsets.all(8),
+                    child: GridView.count(
+                      shrinkWrap: true,
+                      crossAxisCount: 3,
+                      physics: const NeverScrollableScrollPhysics(),
+                      children: [
+                        for (final destination in destinations)
+                          InkWell(
+                            key: Key('more-pane-${destination.route}'),
+                            borderRadius: BorderRadius.circular(16),
+                            onTap: () => onSelected(destination),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(
+                                  destination.icon,
+                                  color: colorScheme.primary,
+                                ),
+                                const SizedBox(height: 6),
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    destination.label,
+                                    maxLines: 1,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelMedium
+                                        ?.copyWith(fontWeight: FontWeight.w600),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                        ],
-                      ),
+                      ],
                     ),
-                ],
+                  ),
+                ),
               ),
             ),
           ),

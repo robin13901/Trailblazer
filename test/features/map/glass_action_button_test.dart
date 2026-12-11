@@ -44,7 +44,7 @@ void main() {
     for (final button in const <Widget>[
       TripStatsFab(),
       RegionStatsFab(),
-      MoreButton(size: 64, paneBottomOffset: 90, paneLeftOffset: 12),
+      MoreButton(size: 64),
     ]) {
       final icon = await pumpAndReadIcon(tester, button);
       final colorScheme = Theme.of(
