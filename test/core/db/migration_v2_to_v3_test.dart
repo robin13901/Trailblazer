@@ -7,12 +7,17 @@ import '../../generated_migrations/schema.dart';
 void main() {
   final verifier = SchemaVerifier(GeneratedHelper());
 
+  // Validates at the CURRENT schema version (14), not 3: the v3 step creates
+  // `overpass_way_cache` from the current Dart definition, which since v14
+  // includes `last_used_at` — so the result only matches the current
+  // snapshot (same pattern as migration_v3_to_v4_test).
+
   group('v2 → v3 migration', () {
     test('database upgrades from v2 to v3 without errors', () async {
       final connection = await verifier.startAt(2);
       final db = AppDatabase(connection);
       addTearDown(db.close);
-      await verifier.migrateAndValidate(db, 3);
+      await verifier.migrateAndValidate(db, 14);
     });
 
     test('v2 trip row survives upgrade unchanged', () async {
@@ -31,7 +36,7 @@ void main() {
       final db = AppDatabase(schema.newConnection());
       addTearDown(db.close);
 
-      await verifier.migrateAndValidate(db, 3);
+      await verifier.migrateAndValidate(db, 14);
 
       // Existing v2 row must still be there.
       final rows = await db.customSelect('SELECT * FROM trips').get();
@@ -43,7 +48,7 @@ void main() {
       final db = AppDatabase(connection);
       addTearDown(db.close);
 
-      await verifier.migrateAndValidate(db, 3);
+      await verifier.migrateAndValidate(db, 14);
 
       final cache = await db
           .customSelect('SELECT COUNT(*) AS c FROM overpass_way_cache')
@@ -63,7 +68,7 @@ void main() {
         final db = AppDatabase(connection);
         addTearDown(db.close);
 
-        await verifier.migrateAndValidate(db, 3);
+        await verifier.migrateAndValidate(db, 14);
 
         await db.customStatement(
           'INSERT INTO overpass_way_cache '

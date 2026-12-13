@@ -20,6 +20,7 @@ import 'package:auto_explore/core/errors/domain_error.dart';
 import 'package:auto_explore/features/matching/data/overpass_client.dart';
 import 'package:auto_explore/features/matching/data/overpass_way_candidate_source.dart';
 import 'package:auto_explore/features/matching/data/tile_bbox_math.dart';
+import 'package:auto_explore/features/matching/domain/way_candidate.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -199,7 +200,7 @@ void main() {
       expect(calls, 1, reason: 'second call must be cache-only');
     });
 
-    test('TTL-expired cache row triggers refetch', () async {
+    test('tile older than the 90-day refresh age is re-fetched', () async {
       var calls = 0;
       final client = buildClient((req) async {
         calls++;
@@ -226,6 +227,7 @@ void main() {
       );
       expect(calls, 1);
 
+      // 31 days: no longer expired (the old hard TTL would have refetched).
       fakeNow = fakeNow.add(const Duration(days: 31));
       await source.fetchWaysInBbox(
         minLat: centreLat - smallHalfLat,
@@ -233,7 +235,204 @@ void main() {
         maxLat: centreLat + smallHalfLat,
         maxLon: centreLon + smallHalfLon,
       );
-      expect(calls, 2, reason: 'TTL-expired row forces a refetch');
+      expect(calls, 1, reason: 'a 31-day-old tile is still served from cache');
+
+      fakeNow = DateTime(2026).add(const Duration(days: 91));
+      await source.fetchWaysInBbox(
+        minLat: centreLat - smallHalfLat,
+        minLon: centreLon - smallHalfLon,
+        maxLat: centreLat + smallHalfLat,
+        maxLon: centreLon + smallHalfLon,
+      );
+      expect(calls, 2, reason: 'older than 90 days → refresh');
+    });
+
+    test(
+      'failed refresh of a stale tile falls back to the cached copy',
+      () async {
+        var serverDown = false;
+        var calls = 0;
+        final client = buildClient((req) async {
+          calls++;
+          if (serverDown) return http.Response('busy', 504);
+          return okJson(
+            syntheticOverpassJson(wayId: 1, lat: centreLat, lon: centreLon),
+          );
+        });
+        var fakeNow = DateTime(2026);
+        final source = OverpassWayCandidateSource(
+          client: client,
+          cacheDao: cacheDao,
+          now: () => fakeNow,
+        );
+        Future<List<WayCandidate>> fetch() => source.fetchWaysInBbox(
+          minLat: centreLat - smallHalfLat,
+          minLon: centreLon - smallHalfLon,
+          maxLat: centreLat + smallHalfLat,
+          maxLon: centreLon + smallHalfLon,
+        );
+
+        await fetch();
+        serverDown = true;
+        fakeNow = fakeNow.add(const Duration(days: 200));
+
+        final ways = await fetch();
+
+        expect(ways.single.wayId, 1, reason: 'stale copy served, no error');
+        expect(calls, greaterThan(1), reason: 'a refresh was attempted');
+        final tile = tileMath
+            .bboxToZ12Tiles(centreLat, centreLon, centreLat, centreLon)
+            .single;
+        final row = await cacheDao.getByTile(tile.z, tile.x, tile.y);
+        expect(row!.fetchedAt, DateTime(2026), reason: 'stale row kept as is');
+        expect(row.lastUsedAt, fakeNow, reason: 'but marked as used (LRU)');
+      },
+    );
+
+    test('cacheOnly serves stale tiles instead of omitting them', () async {
+      var calls = 0;
+      final client = buildClient((req) async {
+        calls++;
+        return okJson(
+          syntheticOverpassJson(wayId: 1, lat: centreLat, lon: centreLon),
+        );
+      });
+      var fakeNow = DateTime(2026);
+      final source = OverpassWayCandidateSource(
+        client: client,
+        cacheDao: cacheDao,
+        now: () => fakeNow,
+      );
+      await source.fetchWaysInBbox(
+        minLat: centreLat - smallHalfLat,
+        minLon: centreLon - smallHalfLon,
+        maxLat: centreLat + smallHalfLat,
+        maxLon: centreLon + smallHalfLon,
+      );
+      fakeNow = fakeNow.add(const Duration(days: 200));
+
+      final tiles = await source.fetchRawTilesInBbox(
+        minLat: centreLat - smallHalfLat,
+        minLon: centreLon - smallHalfLon,
+        maxLat: centreLat + smallHalfLat,
+        maxLon: centreLon + smallHalfLon,
+        cacheOnly: true,
+      );
+
+      expect(tiles, hasLength(1));
+      expect(calls, 1, reason: 'cacheOnly never hits the network');
+    });
+
+    test(
+      'cache hit stamps last_used_at (LRU), persist:false does not',
+      () async {
+        final client = buildClient(
+          (req) async => okJson(
+            syntheticOverpassJson(wayId: 1, lat: centreLat, lon: centreLon),
+          ),
+        );
+        var fakeNow = DateTime(2026);
+        final source = OverpassWayCandidateSource(
+          client: client,
+          cacheDao: cacheDao,
+          now: () => fakeNow,
+        );
+        Future<void> fetch({bool persist = true}) => source.fetchWaysInBbox(
+          minLat: centreLat - smallHalfLat,
+          minLon: centreLon - smallHalfLon,
+          maxLat: centreLat + smallHalfLat,
+          maxLon: centreLon + smallHalfLon,
+          persist: persist,
+        );
+        final tile = tileMath
+            .bboxToZ12Tiles(centreLat, centreLon, centreLat, centreLon)
+            .single;
+
+        await fetch();
+        fakeNow = DateTime(2026, 2);
+        await fetch();
+        expect(
+          (await cacheDao.getByTile(tile.z, tile.x, tile.y))!.lastUsedAt,
+          DateTime(2026, 2),
+        );
+
+        fakeNow = DateTime(2026, 3);
+        await fetch(persist: false);
+        expect(
+          (await cacheDao.getByTile(tile.z, tile.x, tile.y))!.lastUsedAt,
+          DateTime(2026, 2),
+          reason: 'read-only overlay lookups leave the LRU untouched',
+        );
+      },
+    );
+
+    test('fetched tiles are cached compacted (non-Kfz ways and extra tags '
+        'dropped), parse result unchanged', () async {
+      final body = jsonEncode({
+        'version': 0.6,
+        'generator': 'test',
+        'osm3s': {'copyright': 'ODbL'},
+        'elements': [
+          {
+            'type': 'way',
+            'id': 1,
+            'bounds': {'minlat': 0},
+            'nodes': [10, 11],
+            'geometry': [
+              {'lat': centreLat, 'lon': centreLon},
+              {'lat': centreLat + 0.00001, 'lon': centreLon + 0.00001},
+            ],
+            'tags': {
+              'highway': 'residential',
+              'name': 'Hauptstraße',
+              'surface': 'asphalt',
+              'sidewalk': 'both',
+            },
+          },
+          {
+            'type': 'way',
+            'id': 2,
+            'geometry': [
+              {'lat': centreLat, 'lon': centreLon},
+              {'lat': centreLat + 0.00001, 'lon': centreLon},
+            ],
+            'tags': {'highway': 'footway'},
+          },
+        ],
+      });
+      final source = OverpassWayCandidateSource(
+        client: buildClient((req) async => okJson(body)),
+        cacheDao: cacheDao,
+      );
+
+      final ways = await source.fetchWaysInBbox(
+        minLat: centreLat - smallHalfLat,
+        minLon: centreLon - smallHalfLon,
+        maxLat: centreLat + smallHalfLat,
+        maxLon: centreLon + smallHalfLon,
+      );
+
+      expect(ways.single.name, 'Hauptstraße');
+      final tile = tileMath
+          .bboxToZ12Tiles(centreLat, centreLon, centreLat, centreLon)
+          .single;
+      final row = await cacheDao.getByTile(tile.z, tile.x, tile.y);
+      final cached =
+          jsonDecode(utf8.decode(gzip.decode(row!.payloadGzip)))
+              as Map<String, dynamic>;
+      expect(cached.containsKey('osm3s'), isFalse);
+      final elements = cached['elements'] as List;
+      expect(elements, hasLength(1), reason: 'footway dropped');
+      expect(elements.single, {
+        'type': 'way',
+        'id': 1,
+        'nodes': [10, 11],
+        'geometry': [
+          {'lat': centreLat, 'lon': centreLon},
+          {'lat': centreLat + 0.00001, 'lon': centreLon + 0.00001},
+        ],
+        'tags': {'highway': 'residential', 'name': 'Hauptstraße'},
+      });
     });
 
     test('bbox spanning multiple tiles caches all tiles', () async {

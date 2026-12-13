@@ -21,15 +21,19 @@ import 'package:auto_explore/core/db/app_database.dart';
 import 'package:auto_explore/core/db/daos/overpass_way_cache_dao.dart';
 import 'package:auto_explore/core/errors/domain_error.dart';
 import 'package:auto_explore/features/matching/data/overpass_client.dart';
+import 'package:auto_explore/features/matching/data/overpass_payload_compactor.dart';
 import 'package:auto_explore/features/matching/data/overpass_response_parser.dart';
 import 'package:auto_explore/features/matching/data/tile_bbox_math.dart';
 import 'package:auto_explore/features/matching/data/way_candidate_source.dart';
 import 'package:auto_explore/features/matching/domain/way_candidate.dart';
 import 'package:logging/logging.dart';
 
-/// Cache TTL — mirrors [OverpassWayCacheDao]'s sweep threshold. Fetches
-/// whose `fetched_at` is older than this are treated as misses.
-const Duration kOverpassCacheTtl = Duration(days: 30);
+/// Soft refresh age (2026-12-13, was a hard 30-day TTL). A cached tile whose
+/// `fetched_at` is older than this is re-fetched when next needed so new or
+/// changed OSM roads arrive — but if that fetch fails, the cached copy is used
+/// instead. A stale tile can therefore never block a match; the old hard TTL
+/// turned 109 of 132 cached tiles into forced network fetches.
+const Duration kOverpassCacheRefreshAge = Duration(days: 90);
 
 /// Max concurrent Overpass fetches per source call. Matches the free-tier
 /// FOSSGIS slot count (typically 2 concurrent slots per client IP).
@@ -214,7 +218,7 @@ class OverpassWayCandidateSource implements WayCandidateSource {
       final narrowed = tiles.intersection(restrictTiles);
       if (narrowed.isNotEmpty) tiles = narrowed;
     }
-    final cutoff = _now().subtract(kOverpassCacheTtl);
+    final cutoff = _now().subtract(kOverpassCacheRefreshAge);
 
     final total = tiles.length;
     var done = 0;
@@ -227,16 +231,29 @@ class OverpassWayCandidateSource implements WayCandidateSource {
     //    [_cacheMisses] so callers can observe the hit rate on this instance.
     final freshCached = <TileId, OverpassWayCacheData>{};
     final missing = <TileId>[];
+    // Stale rows (older than the refresh age) awaiting a refresh — used as
+    // the result if their re-fetch fails.
+    final staleFallback = <TileId, OverpassWayCacheData>{};
     for (final t in tiles) {
       final row = await _cacheDao.getByTile(t.z, t.x, t.y);
-      if (row == null || row.fetchedAt.isBefore(cutoff)) {
+      final isStale = row != null && row.fetchedAt.isBefore(cutoff);
+      if (row == null || (isStale && !cacheOnly)) {
         _cacheMisses++;
         missing.add(t);
+        if (row != null) staleFallback[t] = row;
       } else {
         _cacheHits++;
         freshCached[t] = row;
         onTileProgress?.call(++done, total);
       }
+    }
+    // LRU bookkeeping: every cached tile this call uses moves to the back of
+    // the eviction queue. Read-only callers (persist:false) leave no trace.
+    if (persist && freshCached.isNotEmpty) {
+      await _cacheDao.touch(
+        [for (final t in freshCached.keys) (z: t.z, x: t.x, y: t.y)],
+        now: _now(),
+      );
     }
 
     // 2. Fetch missing tiles (bounded concurrency). Any per-tile network
@@ -261,6 +278,7 @@ class OverpassWayCandidateSource implements WayCandidateSource {
           },
           throwOnError: throwOnError,
           persist: persist,
+          staleFallback: staleFallback,
           onError: (e) => firstError ??= e,
           onFetched: (tile, row) {
             freshCached[tile] = row;
@@ -284,6 +302,7 @@ class OverpassWayCandidateSource implements WayCandidateSource {
     required bool throwOnError,
     required void Function(DomainError) onError,
     required void Function(TileId, OverpassWayCacheData) onFetched,
+    Map<TileId, OverpassWayCacheData> staleFallback = const {},
     bool persist = true,
   }) async {
     while (true) {
@@ -294,7 +313,9 @@ class OverpassWayCandidateSource implements WayCandidateSource {
         // Fetch raw JSON via a low-level POST that reuses OverpassClient's
         // retry/fallback logic, then persist the raw bytes so cache reads
         // stay format-stable across parser evolution.
-        final rawJson = await _fetchTileJson(tile, bbox);
+        // Cache only what the parser reads (Kfz ways + 5 tags): ~80 % smaller,
+        // identical parse result.
+        final rawJson = compactOverpassBody(await _fetchTileJson(tile, bbox));
         final gzipBytes = Uint8List.fromList(gzip.encode(utf8.encode(rawJson)));
         final wayCount = _parser.parseWays(rawJson).length;
         if (persist) {
@@ -325,11 +346,30 @@ class OverpassWayCandidateSource implements WayCandidateSource {
           );
         }
       } on DomainError catch (e) {
+        final fallback = staleFallback[tile];
+        if (fallback != null) {
+          _log.info(
+            'tile refresh failed: $tile — ${e.message}; using cached copy',
+          );
+          if (persist) {
+            await _cacheDao.touch([
+              (z: tile.z, x: tile.x, y: tile.y),
+            ], now: _now());
+          }
+          onFetched(tile, fallback);
+          continue;
+        }
         _log.warning('tile fetch failed: $tile — ${e.message}');
         onError(e);
         if (!throwOnError) continue;
         return;
       } on Object catch (e, st) {
+        final fallback = staleFallback[tile];
+        if (fallback != null) {
+          _log.info('tile refresh failed: $tile — $e; using cached copy');
+          onFetched(tile, fallback);
+          continue;
+        }
         _log.warning('tile fetch wrapped: $tile — $e');
         onError(DomainError.wrap(e, st));
         if (!throwOnError) continue;

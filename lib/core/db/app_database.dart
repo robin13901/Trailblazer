@@ -77,7 +77,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor]) : super(executor ?? _openConnection());
 
   @override
-  int get schemaVersion => 13;
+  int get schemaVersion => 14;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -270,6 +270,15 @@ class AppDatabase extends _$AppDatabase {
         // (already nullable) definition.
         if (from >= 12) {
           await m.alterTable(TableMigration(vehicles));
+        }
+      }
+      if (from < 14 && to >= 14) {
+        // v14 (2026-12-13): `overpass_way_cache.last_used_at` — true LRU
+        // eviction key. Purely additive. A pre-v3 DB gets the table created
+        // by the v3 block from the CURRENT definition (column included), so
+        // only DBs that already had the table add it here.
+        if (from >= 3) {
+          await m.addColumn(overpassWayCache, overpassWayCache.lastUsedAt);
         }
       }
     },

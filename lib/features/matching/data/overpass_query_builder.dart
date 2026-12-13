@@ -5,10 +5,14 @@
 // which POSTs it as `application/x-www-form-urlencoded` under the `data`
 // form key.
 //
-// Server-side filtering is intentionally minimal (`way[highway]`); the
-// Kfz-vs-Feldweg allowlist is applied client-side inside
-// `OverpassResponseParser` — this keeps the QL simple and lets us change the
-// allowlist without redeploying a new query shape.
+// Server-side filtering (2026-12-13): only the Kfz allowlist
+// (`kfzHighwayClasses`) is requested — one `way[highway=<class>]` statement
+// per class in a union. The parser drops every other class anyway, so the
+// result is identical while the body shrinks to ~1/3 (Frankfurt-West tile:
+// 5.6 → 1.9 MB). Measured: no slower server-side than `way[highway]` (a
+// regex filter was), so the union form is used.
+
+import 'package:auto_explore/features/matching/domain/way_candidate.dart';
 
 /// Builds Overpass QL bodies for bbox highway fetches.
 ///
@@ -35,9 +39,13 @@ class OverpassQueryBuilder {
   }) {
     // Multi-line output is deliberate — makes probe curl one-liners readable
     // when the URL-decoded body lands in a logfile or a bug report.
-    return '[out:json][timeout:$timeoutSeconds];\n'
-        'way[highway]($minLat,$minLon,$maxLat,$maxLon);\n'
-        'out geom qt;';
+    final bbox = '($minLat,$minLon,$maxLat,$maxLon)';
+    final buffer = StringBuffer('[out:json][timeout:$timeoutSeconds];\n(\n');
+    for (final highwayClass in kfzHighwayClasses) {
+      buffer.write('  way[highway=$highwayClass]$bbox;\n');
+    }
+    buffer.write(');\nout geom qt;');
+    return buffer.toString();
   }
 
   /// Builds a QL body that returns ONLY the total length in meters of all

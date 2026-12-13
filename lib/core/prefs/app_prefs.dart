@@ -252,6 +252,22 @@ class AppPrefs {
   Future<void> setWayGeometryBackfillVersion(int version) =>
       _prefs.setInt(kWayGeometryBackfillVersion, version);
 
+  /// Version stamp of the one-shot Overpass tile-cache compaction.
+  static const String kTileCacheCompactionVersion =
+      'tile_cache_compaction_version';
+
+  /// `1` = 2026-12-13: re-encode cached tiles to Kfz ways + parser tags only
+  /// (~80 % smaller) and apply the 30 MB LRU budget.
+  static const int kCurrentTileCacheCompactionVersion = 1;
+
+  /// The tile-cache compaction version applied on this device, or null.
+  Future<int?> getTileCacheCompactionVersion() =>
+      _prefs.getInt(kTileCacheCompactionVersion);
+
+  /// Records [version] as the tile-cache compaction applied on this device.
+  Future<void> setTileCacheCompactionVersion(int version) =>
+      _prefs.setInt(kTileCacheCompactionVersion, version);
+
   /// The stuck-fetch recovery version already applied on this device, or null
   /// when it has never run.
   Future<int?> getStuckFetchRecoveryVersion() =>

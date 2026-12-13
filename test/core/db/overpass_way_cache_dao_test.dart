@@ -78,77 +78,188 @@ void main() {
       expect(row.wayCount, 99);
     });
 
-    test('sweepTtl removes rows older than 30 days', () async {
-      final now = DateTime(2026, 7, 8, 12);
-      final old = now.subtract(const Duration(days: 31));
-      final fresh = now.subtract(const Duration(days: 29));
+    test('budget: eviction keeps the total within 24–30 MB', () async {
+      const rowBytes = 2 * 1024 * 1024; // 2 MB
+      final now = DateTime(2026, 12, 13);
+      for (var i = 0; i < 20; i++) {
+        await dao.put(
+          z: 12,
+          x: 1000 + i,
+          y: 500,
+          payloadGzip: _fakePayload(rowBytes),
+          wayCount: 100,
+          now: now.add(Duration(minutes: i)),
+        );
+      }
 
+      final total = await dao.totalBytes();
+      expect(
+        total,
+        lessThanOrEqualTo(OverpassWayCacheDao.kOverpassCacheHighWaterBytes),
+      );
+      expect(
+        total,
+        greaterThanOrEqualTo(OverpassWayCacheDao.kOverpassCacheLowWaterBytes),
+      );
+      expect(await dao.getByTile(12, 1000, 500), isNull, reason: 'oldest');
+      expect(await dao.getByTile(12, 1019, 500), isNotNull, reason: 'newest');
+    });
+
+    test('eviction is least-recently-USED, not oldest-fetched', () async {
+      const rowBytes = 2 * 1024 * 1024;
+      final start = DateTime(2026, 12, 13);
+      // 15 rows = 30 MB (exactly at the high-water mark, no eviction yet).
+      for (var i = 0; i < 15; i++) {
+        await dao.put(
+          z: 12,
+          x: 1000 + i,
+          y: 500,
+          payloadGzip: _fakePayload(rowBytes),
+          wayCount: 1,
+          now: start.add(Duration(minutes: i)),
+        );
+      }
+      // The OLDEST-fetched tile is used again → must survive eviction.
+      await dao.touch([
+        (z: 12, x: 1000, y: 500),
+      ], now: start.add(const Duration(hours: 1)));
+
+      // 16th row pushes the total over 30 MB → evict down to 24 MB.
       await dao.put(
         z: 12,
-        x: 1,
-        y: 1,
-        payloadGzip: Uint8List(4),
+        x: 2000,
+        y: 500,
+        payloadGzip: _fakePayload(rowBytes),
         wayCount: 1,
-        now: old,
-      );
-      await dao.put(
-        z: 12,
-        x: 2,
-        y: 2,
-        payloadGzip: Uint8List(4),
-        wayCount: 2,
-        now: fresh,
+        now: start.add(const Duration(hours: 2)),
       );
 
-      final deleted = await dao.sweepTtl(now: now);
-      expect(deleted, 1);
-
-      expect(await dao.getByTile(12, 1, 1), isNull);
-      expect(await dao.getByTile(12, 2, 2), isNotNull);
+      expect(
+        await dao.getByTile(12, 1000, 500),
+        isNotNull,
+        reason: 'recently used tile kept although fetched first',
+      );
+      expect(
+        await dao.getByTile(12, 1001, 500),
+        isNull,
+        reason: 'least recently used tile evicted',
+      );
+      expect(await dao.getByTile(12, 2000, 500), isNotNull);
     });
 
     test(
-      'enforceLruBudget evicts oldest rows when total exceeds 50 MB',
+      'pre-v14 rows without last_used_at fall back to fetched_at order',
       () async {
-        // Seed 30 rows of 2 MB each = 60 MB total, each with a distinct
-        // fetchedAt so LRU ordering is deterministic (i=0 oldest, i=29 newest).
-        //
-        // The invariant under test: after any write that pushes total bytes
-        // above the 50 MB high water mark, LRU eviction runs and drains
-        // toward the 40 MB low water. Subsequent writes below 50 MB do NOT
-        // re-trigger eviction — so the final steady-state can be anywhere
-        // in [low_water, high_water] depending on write ordering.
-        const rowBytes = 2 * 1024 * 1024; // 2 MB
-        final now = DateTime(2026, 7, 8, 12);
-        for (var i = 0; i < 30; i++) {
+        const rowBytes = 2 * 1024 * 1024;
+        final start = DateTime(2026, 12, 13);
+        for (var i = 0; i < 16; i++) {
           await dao.put(
             z: 12,
             x: 1000 + i,
             y: 500,
             payloadGzip: _fakePayload(rowBytes),
-            wayCount: 100,
-            now: now.subtract(Duration(hours: 30 - i)),
+            wayCount: 1,
+            now: start.add(Duration(minutes: i)),
           );
+          if (i == 0) {
+            // Simulate a legacy row: no last_used_at.
+            await db.customStatement(
+              'UPDATE overpass_way_cache SET last_used_at = NULL '
+              'WHERE tile_x = 1000',
+            );
+          }
         }
-
-        final total = await dao.totalBytes();
-        // Must be strictly under the 50 MB high water — eviction fired at
-        // least once during the 30-row seed run.
-        expect(total, lessThanOrEqualTo(50 * 1024 * 1024));
-        // With 2 MB rows and a 30-row seed, eviction fires exactly once at
-        // insert #26 (26×2 MB = 52 MB > 50 MB), drains the cache from 52 MB
-        // down to 40 MB (removing 6 oldest rows), then inserts #27..#30 add
-        // 4 more rows for a steady state of 24 rows × 2 MB = 48 MB.
-        // Bound the assertion to [40 MB, 48 MB] to catch a regression where
-        // eviction under-drains or over-drains.
-        expect(total, greaterThanOrEqualTo(40 * 1024 * 1024));
-        expect(total, lessThanOrEqualTo(48 * 1024 * 1024));
-
-        // Oldest tiles (smallest i) must be gone; newest (largest i) survive.
         expect(await dao.getByTile(12, 1000, 500), isNull);
-        expect(await dao.getByTile(12, 1029, 500), isNotNull);
+        expect(await dao.getByTile(12, 1015, 500), isNotNull);
       },
     );
+
+    test(
+      'put stamps last_used_at; touch updates only the given tiles',
+      () async {
+        final t0 = DateTime(2026, 12, 13);
+        for (final x in [1, 2]) {
+          await dao.put(
+            z: 12,
+            x: x,
+            y: 1,
+            payloadGzip: Uint8List(4),
+            wayCount: 1,
+            now: t0,
+          );
+        }
+        expect((await dao.getByTile(12, 1, 1))!.lastUsedAt, t0);
+
+        final t1 = t0.add(const Duration(days: 3));
+        await dao.touch([(z: 12, x: 1, y: 1)], now: t1);
+
+        final touched = await dao.getByTile(12, 1, 1);
+        expect(touched!.lastUsedAt, t1);
+        expect(touched.fetchedAt, t0, reason: 'touch never changes fetched_at');
+        expect((await dao.getByTile(12, 2, 1))!.lastUsedAt, t0);
+      },
+    );
+
+    test(
+      'replacePayloadIfUnchanged skips a concurrently re-fetched tile',
+      () async {
+        final t0 = DateTime(2026, 12, 13);
+        await dao.put(
+          z: 12,
+          x: 1,
+          y: 1,
+          payloadGzip: Uint8List(100),
+          wayCount: 7,
+          now: t0,
+        );
+
+        final updated = await dao.replacePayloadIfUnchanged(
+          z: 12,
+          x: 1,
+          y: 1,
+          expectedFetchedAt: t0,
+          payloadGzip: Uint8List(10),
+          wayCount: 7,
+        );
+        expect(updated, 1);
+        final row = await dao.getByTile(12, 1, 1);
+        expect(row!.payloadBytes, 10);
+        expect(row.fetchedAt, t0);
+
+        // Re-fetched meanwhile → stale compaction result must not overwrite it.
+        await dao.put(
+          z: 12,
+          x: 1,
+          y: 1,
+          payloadGzip: Uint8List(50),
+          wayCount: 8,
+          now: t0.add(const Duration(minutes: 1)),
+        );
+        final skipped = await dao.replacePayloadIfUnchanged(
+          z: 12,
+          x: 1,
+          y: 1,
+          expectedFetchedAt: t0,
+          payloadGzip: Uint8List(5),
+          wayCount: 7,
+        );
+        expect(skipped, 0);
+        expect((await dao.getByTile(12, 1, 1))!.payloadBytes, 50);
+      },
+    );
+
+    test('listKeys returns every tile without payloads', () async {
+      final t0 = DateTime(2026, 12, 13);
+      await dao.put(
+        z: 12,
+        x: 3,
+        y: 4,
+        payloadGzip: Uint8List(4),
+        wayCount: 1,
+        now: t0,
+      );
+      expect(await dao.listKeys(), [(z: 12, x: 3, y: 4, fetchedAt: t0)]);
+    });
 
     test('totalBytes returns 0 on empty table', () async {
       expect(await dao.totalBytes(), 0);

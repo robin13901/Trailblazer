@@ -10,6 +10,7 @@ import 'package:auto_explore/core/routing/app_router.dart';
 import 'package:auto_explore/core/theme/app_theme.dart';
 import 'package:auto_explore/features/coverage/data/way_geometry_backfill_service.dart';
 import 'package:auto_explore/features/matching/data/matching_providers.dart';
+import 'package:auto_explore/features/matching/data/tile_cache_compaction.dart';
 import 'package:auto_explore/features/regions/data/coverage_compute_providers.dart';
 import 'package:auto_explore/features/startup/data/global_recalc_progress_provider.dart';
 import 'package:auto_explore/features/trips/data/trips_dao.dart';
@@ -79,6 +80,8 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
       await _runCoverageRecomputeMigrationIfNeeded(force: rematched);
       // Way-geometry backfill runs AFTER recompute so the tile cache is warm.
       await _runWayGeometryBackfillIfNeeded();
+      // Local-only, lowest priority: shrink the tile cache last.
+      await _runTileCacheCompactionIfNeeded();
     } finally {
       ref.read(globalRecalcProgressProvider.notifier).clear();
     }
@@ -260,6 +263,42 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
       // ignore: avoid_catches_without_on_clauses
     } catch (e, st) {
       _log.warning('stuck-fetch recovery failed (will retry): $e', e, st);
+    }
+  }
+
+  /// One-shot local re-encode of the Overpass tile cache to the compact form
+  /// (no network). Stamped only on success so a failed pass retries.
+  Future<void> _runTileCacheCompactionIfNeeded() async {
+    final prefs = ref.read(appPrefsProvider);
+    try {
+      final applied = await prefs.getTileCacheCompactionVersion() ?? 0;
+      if (applied >= AppPrefs.kCurrentTileCacheCompactionVersion) return;
+      final db = ref.read(appDatabaseProvider);
+      final result = await TileCacheCompactionService(
+        cacheDao: db.overpassWayCacheDao,
+      ).run();
+      await prefs.setTileCacheCompactionVersion(
+        AppPrefs.kCurrentTileCacheCompactionVersion,
+      );
+      // Give the freed pages back to the OS once (measured on a real DB:
+      // 91 → 51 MB). Best-effort — without it SQLite simply reuses the pages.
+      if (result.bytesBefore - result.bytesAfter > 5 * 1024 * 1024) {
+        try {
+          await db.customStatement('VACUUM');
+          // A failed VACUUM only costs disk space; never surface it.
+          // ignore: avoid_catches_without_on_clauses
+        } catch (e) {
+          _log.info('tile-cache compaction: VACUUM skipped: $e');
+        }
+      }
+      _log.info(
+        'tile-cache compaction: ${result.tilesCompacted} tile(s), '
+        '${result.bytesBefore} → ${result.bytesAfter} bytes',
+      );
+      // A cache-maintenance hiccup must never crash startup.
+      // ignore: avoid_catches_without_on_clauses
+    } catch (e, st) {
+      _log.warning('tile-cache compaction failed (will retry): $e', e, st);
     }
   }
 
