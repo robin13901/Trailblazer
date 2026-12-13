@@ -34,10 +34,26 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
     // One-shot startup migrations, run in order after the first frame so they
     // never block startup; fire-and-forget. Each is guarded by its own prefs
     // version stamp so it runs exactly once per bump.
+    //
+    // The NextGIS key is loaded FIRST (awaited): every startup fetch must see
+    // the full Overpass pool. Loading it in parallel (pre-2026-12-13) let the
+    // startup drain run on the two overloaded public instances only.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      unawaited(_loadNextGisKey());
-      unawaited(_runStartupMigrations());
+      unawaited(_startup());
     });
+  }
+
+  Future<void> _startup() async {
+    try {
+      await _loadNextGisKey();
+      // A prefs-read hiccup must never block startup; the pool simply runs
+      // without NextGIS.
+      // ignore: avoid_catches_without_on_clauses
+    } catch (e, st) {
+      _log.warning('loading NextGIS key failed: $e', e, st);
+    }
+    if (!mounted) return;
+    await _runStartupMigrations();
   }
 
   /// Runs one-shot startup migrations, ordered by user-visible priority and
@@ -58,6 +74,7 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
   Future<void> _runStartupMigrations() async {
     try {
       await _runStuckFetchRecoveryMigrationIfNeeded();
+      _kickPendingQueues();
       final rematched = await _runMatcherRematchMigrationIfNeeded();
       await _runCoverageRecomputeMigrationIfNeeded(force: rematched);
       // Way-geometry backfill runs AFTER recompute so the tile cache is warm.
@@ -65,6 +82,19 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
     } finally {
       ref.read(globalRecalcProgressProvider.notifier).clear();
     }
+  }
+
+  /// Works off the road-fetch queue and pending matches on EVERY cold start.
+  ///
+  /// 2026-12-13: these ran only on an `AppLifecycleState.resumed` transition
+  /// (which a cold start does not emit) or inside a version-bumped recovery
+  /// migration — so after a plain app restart a trip parked at
+  /// `pendingRoadData` was never retried and the pill spun without progress.
+  /// Both calls are idempotent (drainQueue is single-flight and respects the
+  /// backoff), so overlapping with the recovery migration's own kick is safe.
+  void _kickPendingQueues() {
+    unawaited(ref.read(tripRoadFetchCoordinatorProvider).drainQueue());
+    unawaited(ref.read(tripMatchCoordinatorProvider).processPending());
   }
 
   /// Loads the NextGIS Overpass API key from SharedPreferences into
