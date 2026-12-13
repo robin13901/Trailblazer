@@ -282,7 +282,7 @@ void main() {
       },
     );
 
-    test('drain abandons row after 5 attempts', () async {
+    test('drain keeps retrying past 5 attempts at the 24 h cap', () async {
       final tripId = await _insertRecordingTrip(db);
       await tripsDao.transitionToPendingRoadData(tripId);
       final id = await pendingDao.enqueue(
@@ -292,23 +292,83 @@ void main() {
         maxLat: bbox.maxLat,
         maxLon: bbox.maxLon,
       );
-      // Bump attempts to 5 (== kMaxPendingFetchAttempts).
+      // Bump attempts to 5 — the old abandon threshold.
       for (var i = 0; i < 5; i++) {
         await pendingDao.incrementAttempts(
           id,
           now: DateTime(2026).add(Duration(days: i)),
         );
       }
-      source.shouldThrow = true;
-      final coord = buildCoord(now: () => DateTime(2027));
+      final lastAttempt = DateTime(2026).add(const Duration(days: 4));
 
+      // 23 h after the last attempt: still inside the 24 h cap → no retry.
+      await buildCoord(
+        now: () => lastAttempt.add(const Duration(hours: 23)),
+      ).drainQueue();
+      expect(source.calls, 0, reason: '24 h backoff not yet elapsed');
+
+      // 25 h after: retried, succeeds, trip advances.
+      await buildCoord(
+        now: () => lastAttempt.add(const Duration(hours: 25)),
+      ).drainQueue();
+      expect(source.calls, 1, reason: 'rows are never abandoned');
+      expect(await pendingDao.listPending(), isEmpty);
+      expect(await _statusOf(db, tripId), TripStatus.pending);
+    });
+
+    test(
+      'concurrent drainQueue calls share one drain (single-flight)',
+      () async {
+        final tripId = await _insertRecordingTrip(db);
+        await tripsDao.transitionToPendingRoadData(tripId);
+        await pendingDao.enqueue(
+          tripId: tripId,
+          minLat: bbox.minLat,
+          minLon: bbox.minLon,
+          maxLat: bbox.maxLat,
+          maxLon: bbox.maxLon,
+        );
+        final gate = Completer<void>();
+        source
+          ..shouldThrow = true
+          ..duringFetch = () => gate.future;
+        final coord = buildCoord();
+
+        // Simulates several app resumes while one heavy fetch is in flight.
+        final first = coord.drainQueue();
+        final second = coord.drainQueue();
+        final third = coord.drainQueue();
+        gate.complete();
+        await Future.wait([first, second, third]);
+
+        expect(source.calls, 1, reason: 'overlapping drains must not refetch');
+        final pending = await pendingDao.listPending();
+        expect(
+          pending.single.attempts,
+          1,
+          reason: 'one failed fetch bumps attempts exactly once',
+        );
+      },
+    );
+
+    test('drain skips a trip whose trip-stop fetch is still running', () async {
+      final tripId = await _insertRecordingTrip(db);
+      final gate = Completer<void>();
+      source.duringFetch = () => gate.future;
+      final coord = buildCoord();
+
+      // Trip-stop fetch starts (enqueue-first writes the row) and hangs.
+      final stop = coord.onTripStopped(tripId, bbox: bbox);
+      await pumpEventQueue();
+      expect(await pendingDao.listPending(), hasLength(1));
+
+      // An app resume drains meanwhile — must not start a second fetch.
       await coord.drainQueue();
+      expect(source.calls, 1);
 
-      expect(source.calls, 0, reason: 'abandoned rows should not retry');
-      final pending = await pendingDao.listPending();
-      expect(pending, hasLength(1));
-      // No further increment on an abandoned row.
-      expect(pending.first.attempts, 5);
+      gate.complete();
+      await stop;
+      expect(await pendingDao.listPending(), isEmpty);
     });
 
     test('drain no-op when queue is empty', () async {

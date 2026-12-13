@@ -23,8 +23,7 @@ const double _maxLat = 49.8;
 const double _maxLon = 9.2;
 
 /// Minimal valid Overpass JSON envelope (no ways — enough to parse cleanly).
-const String _okBody =
-    '{"version":0.6,"generator":"test","elements":[]}';
+const String _okBody = '{"version":0.6,"generator":"test","elements":[]}';
 
 const String _busyHtmlBody =
     '<?xml version="1.0" encoding="UTF-8"?> '
@@ -39,10 +38,10 @@ final Uri _endpointB = Uri.parse('https://b.test/api/interpreter');
 final Uri _endpointC = Uri.parse('https://c.test/api/interpreter');
 
 http.Response _jsonOk(String body) => http.Response.bytes(
-      body.codeUnits,
-      200,
-      headers: {'content-type': 'application/json; charset=utf-8'},
-    );
+  body.codeUnits,
+  200,
+  headers: {'content-type': 'application/json; charset=utf-8'},
+);
 
 http.Response _statusOnly(int code) => http.Response('error', code);
 
@@ -70,11 +69,11 @@ OverpassPool _buildPool(
 }
 
 Future<String> _fetch(OverpassPool pool) => pool.fetchRawJson(
-      minLat: _minLat,
-      minLon: _minLon,
-      maxLat: _maxLat,
-      maxLon: _maxLon,
-    );
+  minLat: _minLat,
+  minLon: _minLon,
+  maxLat: _maxLat,
+  maxLon: _maxLon,
+);
 
 // ---------------------------------------------------------------------------
 // Tests
@@ -296,10 +295,57 @@ void main() {
     );
 
     // -----------------------------------------------------------------------
-    // 6. Non-retryable 4xx → immediate NetworkError, no redirect
+    // 6. Non-retryable 4xx
     // -----------------------------------------------------------------------
     test(
-      '403 Forbidden throws NetworkError immediately without trying other endpoints',
+      '400 Bad Request throws NetworkError immediately without trying other '
+      'endpoints (query fault, identical everywhere)',
+      () async {
+        var callCount = 0;
+        final pool = _buildPool((request) async {
+          callCount++;
+          return _statusOnly(400);
+        });
+
+        await expectLater(
+          _fetch(pool),
+          throwsA(
+            isA<NetworkError>().having((e) => e.statusCode, 'status', 400),
+          ),
+        );
+        expect(callCount, equals(1), reason: '400 must fail fast');
+      },
+    );
+
+    test(
+      '404 from one instance (e.g. invalid NextGIS key) disables only that '
+      'instance and the request succeeds on another',
+      () async {
+        final hosts = <String>[];
+        final pool = _buildPool(
+          (request) async {
+            hosts.add(request.url.host);
+            if (request.url == _endpointB) return _statusOnly(404);
+            return _jsonOk(_okBody);
+          },
+          // B has the most free slots → picked first.
+          slotsA: 1,
+          slotsC: 2,
+        );
+
+        expect(await _fetch(pool), equals(_okBody));
+        expect(hosts.first, equals('b.test'));
+        expect(hosts.last, isNot('b.test'));
+
+        // B stays disabled: the next request never touches it.
+        hosts.clear();
+        expect(await _fetch(pool), equals(_okBody));
+        expect(hosts, isNot(contains('b.test')));
+      },
+    );
+
+    test(
+      '403 on every instance tries each once then throws with the status',
       () async {
         var callCount = 0;
         final pool = _buildPool((request) async {
@@ -307,14 +353,23 @@ void main() {
           return _statusOnly(403);
         });
 
-        await expectLater(_fetch(pool), throwsA(isA<NetworkError>()));
-        expect(
-          callCount,
-          equals(1),
-          reason: 'non-retryable 4xx must fail fast without redirect',
+        await expectLater(
+          _fetch(pool).timeout(const Duration(seconds: 5)),
+          throwsA(
+            isA<NetworkError>().having((e) => e.statusCode, 'status', 403),
+          ),
         );
+        expect(callCount, equals(3), reason: 'one try per instance');
       },
     );
+
+    test('default request timeout covers slow dense-tile responses', () {
+      // Frankfurt-West z12 tile measured 34–37 s on overpass-api.de.
+      expect(
+        kOverpassPoolRequestTimeout,
+        greaterThanOrEqualTo(const Duration(seconds: 60)),
+      );
+    });
 
     // -----------------------------------------------------------------------
     // 7. Pool exhausted → NetworkError

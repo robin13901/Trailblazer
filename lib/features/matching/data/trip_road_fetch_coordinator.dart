@@ -8,7 +8,7 @@
 //     row on failure.
 //   * `app.dart` at `AppLifecycleState.resumed` — walks the queue and
 //     retries drainable rows with exponential backoff
-//     (5 min / 30 min / 2 h / 12 h / 24 h → abandon at 5 attempts).
+//     (5 min / 30 min / 2 h / 12 h, then every 24 h — never abandoned).
 //
 // Phase 5 (Plan 05-07): accepts an optional [TripMatchCoordinator] param.
 // After each successful `transitionToPending` call (both online path and
@@ -31,8 +31,10 @@ import 'package:maplibre_gl/maplibre_gl.dart' show LatLng;
 
 /// Backoff schedule for offline-retry attempts on the pending fetch queue.
 ///
-/// Attempts are clamped to `[0, delays.length - 1]`; attempt 5+ is abandoned
-/// entirely (rowAbandoned).
+/// Attempts are clamped to `[0, delays.length - 1]`, so from the 5th attempt
+/// on a row is retried every 24 h. Rows are NEVER abandoned (2026-12-13): an
+/// abandoned row left its trip spinning at "wird abgeglichen" forever with no
+/// recovery path short of a version-bumped startup migration.
 const List<Duration> kPendingFetchBackoff = [
   Duration(minutes: 5),
   Duration(minutes: 30),
@@ -40,11 +42,6 @@ const List<Duration> kPendingFetchBackoff = [
   Duration(hours: 12),
   Duration(hours: 24),
 ];
-
-/// Max retry attempts before the coordinator abandons a queued fetch. Rows
-/// with `attempts >= [kMaxPendingFetchAttempts]` are left in place (they can
-/// be manually retried later — Phase 5 will decide the UX).
-const int kMaxPendingFetchAttempts = 5;
 
 class TripRoadFetchCoordinator {
   TripRoadFetchCoordinator({
@@ -95,6 +92,17 @@ class TripRoadFetchCoordinator {
   final MatchProgressClearSink? _progressClearSink;
 
   final _log = Logger('trip_road_fetch_coordinator');
+
+  /// The drain currently in progress, if any. [drainQueue] is single-flight:
+  /// every app resume calls it, and a heavy tile fetch can outlive several
+  /// resumes. Overlapping drains each read the same row and each bumped
+  /// `attempts` on failure, burning the whole backoff schedule within hours
+  /// (2026-12-13, trip 118: 5 attempts in 18 h).
+  Future<void>? _drainInFlight;
+
+  /// Trips whose road fetch is running right now (trip-stop path or a drain).
+  /// A drain skips them instead of fetching the same tiles a second time.
+  final Set<int> _fetchingTripIds = {};
 
   /// Called by `TrackingService` immediately after a trip has been closed
   /// but before its status has advanced past `recording`. The coordinator
@@ -154,6 +162,7 @@ class TripRoadFetchCoordinator {
     // 4. Online path — attempt fetch. On success, remove the queue row and
     //    advance to pending. On error, leave the row in place (do NOT bump
     //    attempts here — that is drainQueue's job) so the next drain retries.
+    _fetchingTripIds.add(tripId);
     try {
       await _fetchTiles(tripId, effectiveBbox);
       await _pendingDao.removeByTrip(tripId);
@@ -170,6 +179,8 @@ class TripRoadFetchCoordinator {
         st,
       );
       _progressClearSink?.call(tripId);
+    } finally {
+      _fetchingTripIds.remove(tripId);
     }
   }
 
@@ -223,13 +234,20 @@ class TripRoadFetchCoordinator {
   /// wired in `lib/app.dart`) and — if a connectivity stream is present in
   /// the future — on connectivity restore.
   ///
-  /// Rows with attempts >= [kMaxPendingFetchAttempts] are silently skipped.
-  Future<void> drainQueue({DateTime? now}) async {
+  /// Single-flight: a call while a drain is running joins that drain instead
+  /// of starting a second one. Trips whose fetch is already running (see
+  /// [_fetchingTripIds]) are skipped.
+  Future<void> drainQueue({DateTime? now}) =>
+      _drainInFlight ??= _drainQueueOnce(now: now).whenComplete(
+        () => _drainInFlight = null,
+      );
+
+  Future<void> _drainQueueOnce({DateTime? now}) async {
     final n = now ?? _now();
     final pending = await _pendingDao.listPending();
     for (final row in pending) {
-      if (row.attempts >= kMaxPendingFetchAttempts) {
-        _log.fine('trip ${row.tripId} exceeds max attempts — skipping');
+      if (_fetchingTripIds.contains(row.tripId)) {
+        _log.fine('trip ${row.tripId} fetch already running — skipping');
         continue;
       }
       if (!_backoffElapsed(row, n)) continue;
@@ -239,6 +257,7 @@ class TripRoadFetchCoordinator {
         maxLat: row.bboxMaxLat,
         maxLon: row.bboxMaxLon,
       );
+      _fetchingTripIds.add(row.tripId);
       try {
         await _fetchTiles(row.tripId, bbox);
         await _pendingDao.removeByTrip(row.tripId);
@@ -253,6 +272,8 @@ class TripRoadFetchCoordinator {
         _log.warning('drain retry failed for trip ${row.tripId}: $e');
         _progressClearSink?.call(row.tripId);
         await _pendingDao.incrementAttempts(row.id, now: n);
+      } finally {
+        _fetchingTripIds.remove(row.tripId);
       }
     }
   }

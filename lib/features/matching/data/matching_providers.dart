@@ -18,6 +18,7 @@ import 'package:auto_explore/features/matching/data/connectivity_seam.dart';
 import 'package:auto_explore/features/matching/data/match_progress_provider.dart';
 import 'package:auto_explore/features/matching/data/matcher_isolate.dart';
 import 'package:auto_explore/features/matching/data/overpass_client.dart';
+import 'package:auto_explore/features/matching/data/overpass_endpoint_probe.dart';
 import 'package:auto_explore/features/matching/data/overpass_pool.dart';
 import 'package:auto_explore/features/matching/data/overpass_way_candidate_source.dart';
 import 'package:auto_explore/features/matching/data/tile_bbox_math.dart';
@@ -74,8 +75,20 @@ final overpassClientProvider = Provider<OverpassClient>((ref) {
 /// a third endpoint is appended at runtime — the key never touches source
 /// control, only the on-device SharedPreferences store.
 final overpassPoolProvider = Provider<OverpassPool>((ref) {
+  return OverpassPool(
+    endpoints: ref.watch(overpassPoolEndpointsProvider),
+    httpClient: ref.watch(httpClientProvider),
+  );
+});
+
+/// The endpoint list the [overpassPoolProvider] runs on: the key-less public
+/// defaults plus the NextGIS endpoint when a key is stored. Shared with the
+/// Settings connection test so it probes exactly what the pool uses.
+final overpassPoolEndpointsProvider = Provider<List<OverpassEndpointConfig>>((
+  ref,
+) {
   final nextgisKey = ref.watch(nextgisApiKeyProvider);
-  final endpoints = [
+  return [
     ...kDefaultOverpassPoolEndpoints,
     if (nextgisKey.isNotEmpty)
       OverpassEndpointConfig(
@@ -85,11 +98,12 @@ final overpassPoolProvider = Provider<OverpassPool>((ref) {
         maxSlots: 12,
       ),
   ];
-  return OverpassPool(
-    endpoints: endpoints,
-    httpClient: ref.watch(httpClientProvider),
-  );
 });
+
+/// Availability probe used by the Settings "Overpass-Server testen" action.
+final overpassEndpointProbeProvider = Provider<OverpassEndpointProbe>(
+  (ref) => OverpassEndpointProbe(httpClient: ref.watch(httpClientProvider)),
+);
 
 /// The user's NextGIS Overpass API key, populated from the on-device
 /// SharedPreferences store at app startup (see App._loadNextGisKey).

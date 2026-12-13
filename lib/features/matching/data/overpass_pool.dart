@@ -19,6 +19,15 @@ class OverpassEndpointConfig {
   final int maxSlots;
 }
 
+/// Client-side HTTP timeout per pool request.
+///
+/// Must cover query execution AND transfer: a dense urban z12 tile
+/// (Frankfurt-West, 5.5 MB JSON) measured 34–37 s end-to-end on
+/// overpass-api.de on 2026-12-13 even with a healthy server. The previous
+/// 30 s limit aborted that response on every attempt, so the tile — and the
+/// whole trip — could never complete (trip 118 stuck at 95 %).
+const Duration kOverpassPoolRequestTimeout = Duration(seconds: 90);
+
 /// Default pool configuration.
 ///
 /// Only instances that have been live-probed against the /api/interpreter
@@ -66,7 +75,13 @@ final List<OverpassEndpointConfig> kDefaultOverpassPoolEndpoints = [
 /// ## Error handling
 ///
 /// * OOM (`out of memory` body): throws [NetworkError] immediately, no retry.
-/// * Non-retryable 4xx (all except 429): throws [NetworkError] immediately.
+/// * HTTP 400 (malformed query — the query's fault, identical on every
+///   instance): throws [NetworkError] immediately.
+/// * Other non-retryable 4xx (401/403/404 …): an INSTANCE fault — e.g. an
+///   expired or mistyped NextGIS key answers 404 — so only that instance is
+///   disabled for [OverpassPool._deadCheckDuration] and the request moves on
+///   to the remaining instances (2026-12-13: a bad key must never sink a
+///   tile the public mirrors can serve).
 /// * Exhausted attempts (all instances tried `slots.length * 2` times):
 ///   throws [NetworkError].
 class OverpassPool implements OverpassRawFetcher {
@@ -74,24 +89,24 @@ class OverpassPool implements OverpassRawFetcher {
     required List<OverpassEndpointConfig> endpoints,
     required http.Client httpClient,
     String userAgent = 'Trailblazer/0.1 (github.com/I551358/Trailblazer)',
-    Duration requestTimeout = const Duration(seconds: 30),
+    Duration requestTimeout = kOverpassPoolRequestTimeout,
     Duration throttleDuration = const Duration(seconds: 30),
     Duration deadCheckDuration = const Duration(minutes: 10),
     OverpassQueryBuilder queryBuilder = const OverpassQueryBuilder(),
-  })  : _slots = endpoints
-            .map(
-              (config) => _InstanceSlot(
-                endpoint: config.endpoint,
-                maxSlots: config.maxSlots,
-              ),
-            )
-            .toList(),
-        _httpClient = httpClient,
-        _userAgent = userAgent,
-        _requestTimeout = requestTimeout,
-        _throttleDuration = throttleDuration,
-        _deadCheckDuration = deadCheckDuration,
-        _queryBuilder = queryBuilder;
+  }) : _slots = endpoints
+           .map(
+             (config) => _InstanceSlot(
+               endpoint: config.endpoint,
+               maxSlots: config.maxSlots,
+             ),
+           )
+           .toList(),
+       _httpClient = httpClient,
+       _userAgent = userAgent,
+       _requestTimeout = requestTimeout,
+       _throttleDuration = throttleDuration,
+       _deadCheckDuration = deadCheckDuration,
+       _queryBuilder = queryBuilder;
 
   final List<_InstanceSlot> _slots;
   final http.Client _httpClient;
@@ -140,6 +155,14 @@ class OverpassPool implements OverpassRawFetcher {
     DomainError? lastError;
 
     for (var attempt = 0; attempt < maxAttempts; attempt++) {
+      // Every instance hard-rejected (e.g. all 4xx): waiting out the dead
+      // window would park the caller for minutes — fail now instead.
+      if (_slots.every((slot) => slot.isDisabled)) {
+        throw lastError ??
+            const NetworkError(
+              'All Overpass instances are disabled after hard failures',
+            );
+      }
       final slot = await _acquireSlot();
       try {
         final body = await _postToSlot(slot, query);
@@ -148,6 +171,10 @@ class OverpassPool implements OverpassRawFetcher {
       } on _ThrottleSignal {
         _applyThrottle(slot);
         // Continue loop: _acquireSlot will skip the throttled instance.
+      } on _InstanceFailure catch (failure) {
+        lastError = failure.error;
+        _disableInstance(slot, failure.error);
+        // Continue loop: the disabled instance is skipped from now on.
       } on DomainError {
         rethrow;
       } on Object catch (error, stackTrace) {
@@ -198,14 +225,31 @@ class OverpassPool implements OverpassRawFetcher {
   /// Marks [slot] as throttled and schedules automatic recovery.
   void _applyThrottle(_InstanceSlot slot) {
     slot.markThrottled();
-    final recoveryDuration =
-        slot.isConsideredDead ? _deadCheckDuration : _throttleDuration;
+    final recoveryDuration = slot.isConsideredDead
+        ? _deadCheckDuration
+        : _throttleDuration;
     _log.warning(
       'Throttling ${slot.endpoint.host} for ${recoveryDuration.inSeconds}s '
       '(consecutive errors: ${slot.consecutiveErrors})',
     );
     unawaited(
       Future<void>.delayed(recoveryDuration).then((_) {
+        slot.clearThrottle();
+        _notifyNextWaiter();
+      }),
+    );
+  }
+
+  /// Takes [slot] out of rotation for [_deadCheckDuration] after an
+  /// instance-specific hard failure (e.g. 404 from an invalid NextGIS key).
+  void _disableInstance(_InstanceSlot slot, NetworkError error) {
+    slot.disable();
+    _log.warning(
+      'Disabling ${slot.endpoint.host} for '
+      '${_deadCheckDuration.inSeconds}s: ${error.message}',
+    );
+    unawaited(
+      Future<void>.delayed(_deadCheckDuration).then((_) {
         slot.clearThrottle();
         _notifyNextWaiter();
       }),
@@ -222,7 +266,8 @@ class OverpassPool implements OverpassRawFetcher {
   /// Performs a single HTTP POST to [slot]'s endpoint.
   ///
   /// Throws [_ThrottleSignal] for retryable conditions (429, 5xx, timeout,
-  /// transient body).  Throws [NetworkError] for OOM and non-retryable 4xx.
+  /// transient body), [_InstanceFailure] for instance-specific 4xx, and
+  /// [NetworkError] for OOM and HTTP 400.
   Future<String> _postToSlot(_InstanceSlot slot, String query) async {
     final body = 'data=${Uri.encodeQueryComponent(query)}';
     http.Response response;
@@ -261,10 +306,12 @@ class OverpassPool implements OverpassRawFetcher {
       throw const _ThrottleSignal();
     }
 
-    throw NetworkError(
+    final error = NetworkError(
       'Overpass returned non-retryable status ${response.statusCode}',
       statusCode: response.statusCode,
     );
+    if (response.statusCode == 400) throw error;
+    throw _InstanceFailure(error);
   }
 
   /// Transient keywords that Overpass emits in HTTP-200 error bodies.
@@ -331,7 +378,21 @@ class _InstanceSlot {
     _consecutiveErrors++;
   }
 
-  void clearThrottle() => _throttled = false;
+  bool _disabled = false;
+
+  /// True while the instance is out of rotation after a hard (4xx) failure.
+  bool get isDisabled => _disabled;
+
+  /// Takes the instance out of rotation until [clearThrottle].
+  void disable() {
+    _throttled = true;
+    _disabled = true;
+  }
+
+  void clearThrottle() {
+    _throttled = false;
+    _disabled = false;
+  }
 
   void markSuccess() => _consecutiveErrors = 0;
 }
@@ -341,6 +402,15 @@ class _InstanceSlot {
 /// another instance.
 class _ThrottleSignal implements Exception {
   const _ThrottleSignal();
+}
+
+/// Thrown internally by [OverpassPool._postToSlot] when one instance rejects
+/// the request in a way specific to that instance (401/403/404 …). The pool
+/// disables the instance and retries on the others.
+class _InstanceFailure implements Exception {
+  const _InstanceFailure(this.error);
+
+  final NetworkError error;
 }
 
 /// How an HTTP-200 Overpass body classifies.

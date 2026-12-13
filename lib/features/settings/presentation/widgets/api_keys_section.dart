@@ -1,5 +1,6 @@
 import 'package:auto_explore/core/prefs/app_prefs.dart';
 import 'package:auto_explore/features/matching/data/matching_providers.dart';
+import 'package:auto_explore/features/matching/data/overpass_endpoint_probe.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -17,18 +18,36 @@ class ApiKeysSection extends ConsumerWidget {
     final currentKey = ref.watch(nextgisApiKeyProvider);
     final hasKey = currentKey.isNotEmpty;
 
-    return ListTile(
-      title: const Text('NextGIS Overpass API-Key'),
-      subtitle: Text(
-        hasKey ? _maskKey(currentKey) : 'Nicht konfiguriert',
-        style: TextStyle(
-          color: hasKey
-              ? Theme.of(context).colorScheme.primary
-              : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.5),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ListTile(
+          title: const Text('NextGIS Overpass API-Key'),
+          subtitle: Text(
+            hasKey ? _maskKey(currentKey) : 'Nicht konfiguriert',
+            style: TextStyle(
+              color: hasKey
+                  ? Theme.of(context).colorScheme.primary
+                  : Theme.of(
+                      context,
+                    ).colorScheme.onSurface.withValues(alpha: 0.5),
+            ),
+          ),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => _showKeyDialog(context, ref, currentKey),
         ),
-      ),
-      trailing: const Icon(Icons.chevron_right),
-      onTap: () => _showKeyDialog(context, ref, currentKey),
+        ListTile(
+          title: const Text('Overpass-Server testen'),
+          subtitle: const Text(
+            'Prüft, ob die Straßendaten-Server (und dein Key) antworten',
+          ),
+          trailing: const Icon(Icons.network_check),
+          onTap: () => showDialog<void>(
+            context: context,
+            builder: (_) => const OverpassConnectionTestDialog(),
+          ),
+        ),
+      ],
     );
   }
 
@@ -100,8 +119,7 @@ class _NextGisKeyDialog extends StatelessWidget {
       ),
       actions: [
         TextButton(
-          onPressed: () =>
-              Navigator.of(context).pop(_KeyDialogResult.clear),
+          onPressed: () => Navigator.of(context).pop(_KeyDialogResult.clear),
           child: const Text('Entfernen'),
         ),
         TextButton(
@@ -109,11 +127,137 @@ class _NextGisKeyDialog extends StatelessWidget {
           child: const Text('Abbrechen'),
         ),
         FilledButton(
-          onPressed: () =>
-              Navigator.of(context).pop(_KeyDialogResult.save),
+          onPressed: () => Navigator.of(context).pop(_KeyDialogResult.save),
           child: const Text('Speichern'),
         ),
       ],
     );
   }
+}
+
+/// Probes every endpoint of the Overpass pool in parallel and lists the
+/// outcome per server. The NextGIS key never appears — only the host.
+class OverpassConnectionTestDialog extends ConsumerStatefulWidget {
+  const OverpassConnectionTestDialog({super.key});
+
+  @override
+  ConsumerState<OverpassConnectionTestDialog> createState() =>
+      _OverpassConnectionTestDialogState();
+}
+
+class _OverpassConnectionTestDialogState
+    extends ConsumerState<OverpassConnectionTestDialog> {
+  late final List<Uri> _endpoints = [
+    for (final config in ref.read(overpassPoolEndpointsProvider))
+      config.endpoint,
+  ];
+  late final List<Future<OverpassProbeResult>> _probes = [
+    for (final endpoint in _endpoints)
+      ref.read(overpassEndpointProbeProvider).probe(endpoint),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final hasNextGis = ref.read(nextgisApiKeyProvider).isNotEmpty;
+    return AlertDialog(
+      title: const Text('Overpass-Server'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (var index = 0; index < _endpoints.length; index++)
+            _ProbeRow(
+              label: _labelFor(_endpoints[index]),
+              probe: _probes[index],
+            ),
+          if (!hasNextGis) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Kein NextGIS-Key hinterlegt.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Schließen'),
+        ),
+      ],
+    );
+  }
+
+  static String _labelFor(Uri endpoint) =>
+      endpoint.host == 'overpass.nextgis.com'
+      ? 'NextGIS (dein Key)'
+      : endpoint.host;
+}
+
+class _ProbeRow extends StatelessWidget {
+  const _ProbeRow({required this.label, required this.probe});
+
+  final String label;
+  final Future<OverpassProbeResult> probe;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return FutureBuilder<OverpassProbeResult>(
+      future: probe,
+      builder: (context, snapshot) {
+        final result = snapshot.data;
+        final Widget leading;
+        final String detail;
+        if (result == null) {
+          leading = const SizedBox.square(
+            dimension: 20,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          );
+          detail = 'Wird geprüft …';
+        } else {
+          final healthy = result.status == OverpassProbeStatus.ok;
+          leading = Icon(
+            healthy ? Icons.check_circle : Icons.error,
+            color: healthy ? colors.primary : colors.error,
+            size: 20,
+          );
+          detail = describeProbeResult(result);
+        }
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              leading,
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(label, style: Theme.of(context).textTheme.bodyLarge),
+                    Text(detail, style: Theme.of(context).textTheme.bodySmall),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// German one-line description of a probe outcome.
+String describeProbeResult(OverpassProbeResult result) {
+  final milliseconds = result.latency.inMilliseconds;
+  final code = result.statusCode == null ? '' : ' (HTTP ${result.statusCode})';
+  return switch (result.status) {
+    OverpassProbeStatus.ok => 'Erreichbar · $milliseconds ms',
+    OverpassProbeStatus.rejected =>
+      'Abgelehnt$code – Key ungültig oder abgelaufen?',
+    OverpassProbeStatus.busy => 'Überlastet$code – später erneut versuchen',
+    OverpassProbeStatus.timeout => 'Keine Antwort (Zeitüberschreitung)',
+    OverpassProbeStatus.unreachable => 'Nicht erreichbar$code',
+  };
 }

@@ -212,7 +212,11 @@ class AppPrefs {
   /// * `2` = 2026-07-21: orphan reconcile — trips stranded at `pendingRoadData`
   ///   with no `pending_road_fetches` row (app killed mid-fetch) are
   ///   re-enqueued so the resume drain completes them.
-  static const int kCurrentStuckFetchRecoveryVersion = 2;
+  /// * `3` = 2026-12-13: pool timeout 30→90 s + per-instance 4xx failover +
+  ///   single-flight drain — trips whose dense urban tile kept timing out and
+  ///   whose queue row hit the old 5-attempt abandon (trip 118) are reset and
+  ///   drained immediately.
+  static const int kCurrentStuckFetchRecoveryVersion = 3;
 
   final SharedPreferencesAsync _prefs;
 
