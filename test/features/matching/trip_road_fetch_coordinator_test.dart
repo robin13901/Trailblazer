@@ -121,6 +121,12 @@ void main() {
   /// tripId. Each fetch appends; a `null` marker records a clear() call.
   late Map<int, List<double?>> progressLog;
 
+  /// Delays the coordinator asked the (fake) retry scheduler to arm, plus the
+  /// callbacks so a test can fire a retry deterministically.
+  late List<Duration> scheduledRetries;
+  late List<void Function()> retryCallbacks;
+  late List<(int, String)> reportedErrors;
+
   const bbox = (
     minLat: 52.49,
     minLon: 13.39,
@@ -136,6 +142,9 @@ void main() {
     source = FakeWayCandidateSource();
     connectivity = FakeConnectivitySeam();
     progressLog = {};
+    scheduledRetries = [];
+    retryCallbacks = [];
+    reportedErrors = [];
   });
 
   tearDown(() async {
@@ -152,6 +161,12 @@ void main() {
       now: now,
       progressSink: (tripId, frac) => (progressLog[tripId] ??= []).add(frac),
       progressClearSink: (tripId) => (progressLog[tripId] ??= []).add(null),
+      errorSink: (tripId, message) => reportedErrors.add((tripId, message)),
+      retryScheduler: (delay, callback) {
+        scheduledRetries.add(delay);
+        retryCallbacks.add(callback);
+        return () {};
+      },
     );
   }
 
@@ -249,12 +264,12 @@ void main() {
     });
 
     test(
-      'backoff: 4-min-old row with attempts=0 is NOT retried (5m delay)',
+      'backoff: 20-s-old row with attempts=1 is NOT retried (30 s delay)',
       () async {
         final tripId = await _insertRecordingTrip(db);
         await tripsDao.transitionToPendingRoadData(tripId);
-        // Enqueue then bump attempts to 1 with lastAttemptAt = t0 - 4m so the
-        // 5-minute backoff for attempts=1 still gates the retry.
+        // Enqueue then bump attempts to 1 with lastAttemptAt = t0 - 20 s so
+        // the 30-second backoff for attempts=1 still gates the retry.
         final id = await pendingDao.enqueue(
           tripId: tripId,
           minLat: bbox.minLat,
@@ -263,12 +278,9 @@ void main() {
           maxLon: bbox.maxLon,
         );
         final t0 = DateTime(2026, 7, 8, 12);
-        // First attempt happened 4 minutes ago — attempts is now 1, so the
-        // relevant backoff is delays[1] = 30 min. We use 4 min elapsed to
-        // stay under both delays[0]=5m and delays[1]=30m.
         await pendingDao.incrementAttempts(
           id,
-          now: t0.subtract(const Duration(minutes: 4)),
+          now: t0.subtract(const Duration(seconds: 20)),
         );
         final coord = buildCoord(now: () => t0);
 
@@ -279,10 +291,15 @@ void main() {
         final pending = await pendingDao.listPending();
         expect(pending, hasLength(1));
         expect(pending.first.attempts, 1);
+        expect(
+          scheduledRetries.single,
+          const Duration(seconds: 10),
+          reason: 'the in-app timer is armed for the remaining 10 s',
+        );
       },
     );
 
-    test('drain keeps retrying past 5 attempts at the 24 h cap', () async {
+    test('drain keeps retrying past 5 attempts at the 5 min cap', () async {
       final tripId = await _insertRecordingTrip(db);
       await tripsDao.transitionToPendingRoadData(tripId);
       final id = await pendingDao.enqueue(
@@ -301,15 +318,15 @@ void main() {
       }
       final lastAttempt = DateTime(2026).add(const Duration(days: 4));
 
-      // 23 h after the last attempt: still inside the 24 h cap → no retry.
+      // 4 min after the last attempt: still inside the 5 min cap → no retry.
       await buildCoord(
-        now: () => lastAttempt.add(const Duration(hours: 23)),
+        now: () => lastAttempt.add(const Duration(minutes: 4)),
       ).drainQueue();
-      expect(source.calls, 0, reason: '24 h backoff not yet elapsed');
+      expect(source.calls, 0, reason: '5 min backoff not yet elapsed');
 
-      // 25 h after: retried, succeeds, trip advances.
+      // 6 min after: retried, succeeds, trip advances.
       await buildCoord(
-        now: () => lastAttempt.add(const Duration(hours: 25)),
+        now: () => lastAttempt.add(const Duration(minutes: 6)),
       ).drainQueue();
       expect(source.calls, 1, reason: 'rows are never abandoned');
       expect(await pendingDao.listPending(), isEmpty);
@@ -375,6 +392,66 @@ void main() {
       final coord = buildCoord();
       await coord.drainQueue();
       expect(source.calls, 0);
+    });
+  });
+
+  group('in-app retry + error reporting', () {
+    test(
+      'failed trip-stop fetch reports the reason and arms a 15 s retry',
+      () async {
+        final tripId = await _insertRecordingTrip(db);
+        source.shouldThrow = true;
+        final coord = buildCoord();
+
+        await coord.onTripStopped(tripId, bbox: bbox);
+
+        expect(reportedErrors.single.$1, tripId);
+        expect(reportedErrors.single.$2, contains('fake network failure'));
+        expect(scheduledRetries.single, const Duration(seconds: 15));
+      },
+    );
+
+    test('firing the armed retry drains and completes the trip', () async {
+      final tripId = await _insertRecordingTrip(db);
+      source.shouldThrow = true;
+      var clock = DateTime(2026, 12, 13, 16);
+      final coord = buildCoord(now: () => clock);
+      await coord.onTripStopped(tripId, bbox: bbox);
+      expect(await _statusOf(db, tripId), TripStatus.pendingRoadData);
+
+      // Server recovers; the timer fires.
+      source.shouldThrow = false;
+      clock = clock.add(const Duration(seconds: 15));
+      retryCallbacks.single();
+      await pumpEventQueue();
+      await coord.drainQueue();
+
+      expect(await _statusOf(db, tripId), TripStatus.pending);
+      expect(await pendingDao.listPending(), isEmpty);
+    });
+
+    test('failed drain re-arms the retry with the next backoff step', () async {
+      final tripId = await _insertRecordingTrip(db);
+      await tripsDao.transitionToPendingRoadData(tripId);
+      await pendingDao.enqueue(
+        tripId: tripId,
+        minLat: bbox.minLat,
+        minLon: bbox.minLon,
+        maxLat: bbox.maxLat,
+        maxLon: bbox.maxLon,
+      );
+      source.shouldThrow = true;
+
+      await buildCoord(now: () => DateTime(2026, 12, 13)).drainQueue();
+
+      // attempts 0 → 1, so the next retry waits kPendingFetchBackoff[1].
+      expect(scheduledRetries.single, kPendingFetchBackoff[1]);
+      expect(reportedErrors, hasLength(1));
+    });
+
+    test('backoff schedule is short and capped at 5 minutes', () {
+      expect(kPendingFetchBackoff.first, const Duration(seconds: 15));
+      expect(kPendingFetchBackoff.last, const Duration(minutes: 5));
     });
   });
 

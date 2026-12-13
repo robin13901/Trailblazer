@@ -16,6 +16,7 @@ import 'dart:typed_data';
 
 import 'package:auto_explore/core/db/app_database.dart';
 import 'package:auto_explore/core/db/daos/overpass_way_cache_dao.dart';
+import 'package:auto_explore/core/errors/domain_error.dart';
 import 'package:auto_explore/features/matching/data/overpass_client.dart';
 import 'package:auto_explore/features/matching/data/overpass_way_candidate_source.dart';
 import 'package:auto_explore/features/matching/data/tile_bbox_math.dart';
@@ -496,4 +497,155 @@ void main() {
       },
     );
   });
+
+  group('dense-tile quadrant fallback', () {
+    test('whole-tile failure falls back to 4 quadrant queries and merges '
+        'them (dedup by way id) into the cached tile', () async {
+      final requestedBboxes = <LatLonBbox>[];
+      final fetcher = _ScriptedFetcher((bbox) {
+        requestedBboxes.add(bbox);
+        if (requestedBboxes.length == 1) {
+          throw const NetworkError('busy everywhere');
+        }
+        // Way 7 crosses every quadrant border → returned 4×; one unique way
+        // per quadrant on top.
+        final quadrantIndex = requestedBboxes.length - 1;
+        return jsonEncode({
+          'elements': [
+            _wayElement(7, centreLat, centreLon),
+            _wayElement(100 + quadrantIndex, bbox.minLat, bbox.minLon),
+          ],
+        });
+      });
+      final source = OverpassWayCandidateSource(
+        client: fetcher,
+        cacheDao: cacheDao,
+      );
+
+      final ways = await source.fetchWaysInBbox(
+        minLat: centreLat - smallHalfLat,
+        minLon: centreLon - smallHalfLon,
+        maxLat: centreLat + smallHalfLat,
+        maxLon: centreLon + smallHalfLon,
+      );
+
+      expect(requestedBboxes, hasLength(5), reason: '1 whole + 4 quadrants');
+      final tile = tileMath
+          .bboxToZ12Tiles(
+            centreLat,
+            centreLon,
+            centreLat,
+            centreLon,
+          )
+          .single;
+      final tileBbox = tileMath.tileToBbox(tile);
+      expect(
+        requestedBboxes.skip(1).toList(),
+        splitBboxIntoQuadrants(tileBbox),
+      );
+      final cached = await cacheDao.getByTile(tile.z, tile.x, tile.y);
+      expect(cached, isNotNull);
+      expect(cached!.wayCount, 5, reason: 'way 7 once + 4 unique ways');
+      expect(ways.map((way) => way.wayId), contains(7));
+    });
+
+    test('quadrant failure propagates (tile stays uncached)', () async {
+      final fetcher = _ScriptedFetcher(
+        (_) => throw const NetworkError('down'),
+      );
+      final source = OverpassWayCandidateSource(
+        client: fetcher,
+        cacheDao: cacheDao,
+      );
+
+      await expectLater(
+        source.fetchWaysInBbox(
+          minLat: centreLat - smallHalfLat,
+          minLon: centreLon - smallHalfLon,
+          maxLat: centreLat + smallHalfLat,
+          maxLon: centreLon + smallHalfLon,
+        ),
+        throwsA(isA<NetworkError>()),
+      );
+      expect(fetcher.calls, 2, reason: 'whole tile, then first quadrant');
+    });
+  });
+
+  group('splitBboxIntoQuadrants / mergeOverpassBodies', () {
+    test('quadrants tile the bbox exactly', () {
+      const bbox = LatLonBbox(minLat: 50, minLon: 8, maxLat: 51, maxLon: 10);
+      expect(splitBboxIntoQuadrants(bbox), const [
+        LatLonBbox(minLat: 50, minLon: 8, maxLat: 50.5, maxLon: 9),
+        LatLonBbox(minLat: 50, minLon: 9, maxLat: 50.5, maxLon: 10),
+        LatLonBbox(minLat: 50.5, minLon: 8, maxLat: 51, maxLon: 9),
+        LatLonBbox(minLat: 50.5, minLon: 9, maxLat: 51, maxLon: 10),
+      ]);
+    });
+
+    test('merge keeps the first copy of each (type,id) and skips junk', () {
+      final merged = mergeOverpassBodies([
+        jsonEncode({
+          'elements': [
+            {'type': 'way', 'id': 1, 'tag': 'first'},
+            {'type': 'node', 'id': 1},
+          ],
+        }),
+        '[]',
+        jsonEncode({
+          'elements': [
+            {'type': 'way', 'id': 1, 'tag': 'second'},
+            {'type': 'way', 'id': 2},
+          ],
+        }),
+      ]);
+      final elements =
+          (jsonDecode(merged) as Map<String, dynamic>)['elements'] as List;
+      expect(elements, [
+        {'type': 'way', 'id': 1, 'tag': 'first'},
+        {'type': 'node', 'id': 1},
+        {'type': 'way', 'id': 2},
+      ]);
+      expect(merged, isNot(contains('remark')));
+    });
+  });
+}
+
+Map<String, Object> _wayElement(int wayId, double lat, double lon) => {
+  'type': 'way',
+  'id': wayId,
+  'geometry': [
+    {'lat': lat, 'lon': lon},
+    {'lat': lat + 0.00001, 'lon': lon + 0.00001},
+  ],
+  'tags': {'highway': 'primary'},
+};
+
+/// [OverpassRawFetcher] answering each request through [respond].
+class _ScriptedFetcher implements OverpassRawFetcher {
+  _ScriptedFetcher(this.respond);
+
+  final String Function(LatLonBbox bbox) respond;
+  int calls = 0;
+
+  @override
+  Future<String> fetchRawJson({
+    required double minLat,
+    required double minLon,
+    required double maxLat,
+    required double maxLon,
+    int timeoutSeconds = 25,
+  }) async {
+    calls++;
+    return respond(
+      LatLonBbox(
+        minLat: minLat,
+        minLon: minLon,
+        maxLat: maxLat,
+        maxLon: maxLon,
+      ),
+    );
+  }
+
+  @override
+  void close() {}
 }

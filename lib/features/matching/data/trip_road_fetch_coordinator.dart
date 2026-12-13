@@ -8,7 +8,9 @@
 //     row on failure.
 //   * `app.dart` at `AppLifecycleState.resumed` — walks the queue and
 //     retries drainable rows with exponential backoff
-//     (5 min / 30 min / 2 h / 12 h, then every 24 h — never abandoned).
+//     (15 s / 30 s / 1 min / 2 min, then every 5 min — never abandoned).
+//     While the app runs, a retry timer re-drains on that same schedule, so a
+//     failed fetch is retried without the user having to reopen the app.
 //
 // Phase 5 (Plan 05-07): accepts an optional [TripMatchCoordinator] param.
 // After each successful `transitionToPending` call (both online path and
@@ -20,6 +22,7 @@ import 'dart:async';
 
 import 'package:auto_explore/core/db/app_database.dart';
 import 'package:auto_explore/core/db/daos/pending_road_fetches_dao.dart';
+import 'package:auto_explore/core/errors/domain_error.dart';
 import 'package:auto_explore/features/matching/data/connectivity_seam.dart';
 import 'package:auto_explore/features/matching/data/tile_bbox_math.dart';
 import 'package:auto_explore/features/matching/data/trip_match_coordinator.dart';
@@ -32,16 +35,41 @@ import 'package:maplibre_gl/maplibre_gl.dart' show LatLng;
 /// Backoff schedule for offline-retry attempts on the pending fetch queue.
 ///
 /// Attempts are clamped to `[0, delays.length - 1]`, so from the 5th attempt
-/// on a row is retried every 24 h. Rows are NEVER abandoned (2026-12-13): an
+/// on a row is retried every 5 min. Rows are NEVER abandoned (2026-12-13): an
 /// abandoned row left its trip spinning at "wird abgeglichen" forever with no
 /// recovery path short of a version-bumped startup migration.
+///
+/// Short on purpose (2026-12-13, was 5 min → 24 h): failures are almost always
+/// a momentarily overloaded public Overpass instance, not an outage, and the
+/// user is looking at the spinner. Still exponential + capped so a genuinely
+/// down server is not hammered.
 const List<Duration> kPendingFetchBackoff = [
+  Duration(seconds: 15),
+  Duration(seconds: 30),
+  Duration(minutes: 1),
+  Duration(minutes: 2),
   Duration(minutes: 5),
-  Duration(minutes: 30),
-  Duration(hours: 2),
-  Duration(hours: 12),
-  Duration(hours: 24),
 ];
+
+/// Receives a failed road fetch's reason, for diagnostics (Settings dialog +
+/// DB export). Must not throw.
+typedef RoadFetchErrorSink = void Function(int tripId, String message);
+
+/// Schedules [callback] after [delay]; returns a handle that cancels it.
+/// Injectable so tests never leave real timers pending.
+typedef RetryScheduler =
+    void Function() Function(
+      Duration delay,
+      void Function() callback,
+    );
+
+void Function() _timerRetryScheduler(
+  Duration delay,
+  void Function() callback,
+) {
+  final timer = Timer(delay, callback);
+  return timer.cancel;
+}
 
 class TripRoadFetchCoordinator {
   TripRoadFetchCoordinator({
@@ -55,6 +83,8 @@ class TripRoadFetchCoordinator {
     TripMatchCoordinator? matchCoordinator,
     MatchProgressSink? progressSink,
     MatchProgressClearSink? progressClearSink,
+    RoadFetchErrorSink? errorSink,
+    RetryScheduler? retryScheduler,
   }) : _source = source,
        _pendingDao = pendingDao,
        _repository = repository,
@@ -64,7 +94,9 @@ class TripRoadFetchCoordinator {
        _now = now ?? DateTime.now,
        _matchCoordinator = matchCoordinator,
        _progressSink = progressSink,
-       _progressClearSink = progressClearSink;
+       _progressClearSink = progressClearSink,
+       _errorSink = errorSink,
+       _retryScheduler = retryScheduler ?? _timerRetryScheduler;
 
   final WayCandidateSource _source;
   final PendingRoadFetchesDao _pendingDao;
@@ -90,6 +122,12 @@ class TripRoadFetchCoordinator {
   /// handoff, so the matcher's own fix-based progress starts clean rather than
   /// resuming from the fetch's terminal 100 %.
   final MatchProgressClearSink? _progressClearSink;
+
+  final RoadFetchErrorSink? _errorSink;
+  final RetryScheduler _retryScheduler;
+
+  /// Cancels the pending in-app retry timer, if one is armed.
+  void Function()? _cancelPendingRetry;
 
   final _log = Logger('trip_road_fetch_coordinator');
 
@@ -179,6 +217,8 @@ class TripRoadFetchCoordinator {
         st,
       );
       _progressClearSink?.call(tripId);
+      _reportError(tripId, e);
+      _scheduleRetry(kPendingFetchBackoff.first);
     } finally {
       _fetchingTripIds.remove(tripId);
     }
@@ -245,12 +285,20 @@ class TripRoadFetchCoordinator {
   Future<void> _drainQueueOnce({DateTime? now}) async {
     final n = now ?? _now();
     final pending = await _pendingDao.listPending();
+    Duration? nextRetry;
+    void considerRetry(Duration delay) {
+      if (nextRetry == null || delay < nextRetry!) nextRetry = delay;
+    }
+
     for (final row in pending) {
       if (_fetchingTripIds.contains(row.tripId)) {
         _log.fine('trip ${row.tripId} fetch already running — skipping');
         continue;
       }
-      if (!_backoffElapsed(row, n)) continue;
+      if (!_backoffElapsed(row, n)) {
+        considerRetry(_remainingBackoff(row, n));
+        continue;
+      }
       final bbox = (
         minLat: row.bboxMinLat,
         minLon: row.bboxMinLon,
@@ -271,10 +319,39 @@ class TripRoadFetchCoordinator {
       } on Object catch (e) {
         _log.warning('drain retry failed for trip ${row.tripId}: $e');
         _progressClearSink?.call(row.tripId);
+        _reportError(row.tripId, e);
         await _pendingDao.incrementAttempts(row.id, now: n);
+        considerRetry(_backoffFor(row.attempts + 1));
       } finally {
         _fetchingTripIds.remove(row.tripId);
       }
+    }
+    if (nextRetry != null) _scheduleRetry(nextRetry!);
+  }
+
+  /// Arms an in-app timer that re-runs [drainQueue] after [delay], replacing
+  /// any timer already armed. Without it a failed fetch would only be retried
+  /// on the next app resume.
+  void _scheduleRetry(Duration delay) {
+    _cancelPendingRetry?.call();
+    _cancelPendingRetry = _retryScheduler(delay, () {
+      _cancelPendingRetry = null;
+      unawaited(drainQueue());
+    });
+  }
+
+  /// Cancels the in-app retry timer. Called when the provider is disposed.
+  void dispose() {
+    _cancelPendingRetry?.call();
+    _cancelPendingRetry = null;
+  }
+
+  void _reportError(int tripId, Object error) {
+    final message = error is DomainError ? error.message : '$error';
+    try {
+      _errorSink?.call(tripId, message);
+    } on Object catch (sinkError) {
+      _log.fine('road-fetch error sink threw: $sinkError');
     }
   }
 
@@ -333,12 +410,16 @@ class TripRoadFetchCoordinator {
     );
   }
 
-  bool _backoffElapsed(PendingRoadFetch row, DateTime now) {
-    if (row.lastAttemptAt == null) return true;
-    final idx = row.attempts.clamp(0, kPendingFetchBackoff.length - 1);
-    final delay = kPendingFetchBackoff[idx];
-    return now.difference(row.lastAttemptAt!) >= delay;
+  bool _backoffElapsed(PendingRoadFetch row, DateTime now) =>
+      _remainingBackoff(row, now) <= Duration.zero;
+
+  Duration _remainingBackoff(PendingRoadFetch row, DateTime now) {
+    if (row.lastAttemptAt == null) return Duration.zero;
+    return _backoffFor(row.attempts) - now.difference(row.lastAttemptAt!);
   }
+
+  static Duration _backoffFor(int attempts) =>
+      kPendingFetchBackoff[attempts.clamp(0, kPendingFetchBackoff.length - 1)];
 
   ({double minLat, double minLon, double maxLat, double maxLon}) _bboxOf(
     List<LatLng> polyline,

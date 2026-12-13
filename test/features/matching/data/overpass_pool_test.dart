@@ -363,6 +363,53 @@ void main() {
       },
     );
 
+    test(
+      'exhausted error names each failing host and its reason (never a key)',
+      () async {
+        final pool = OverpassPool(
+          endpoints: [
+            OverpassEndpointConfig(endpoint: _endpointA, maxSlots: 1),
+            OverpassEndpointConfig(
+              endpoint: Uri.parse(
+                'https://overpass.nextgis.com/SECRETKEY/api/interpreter',
+              ),
+              maxSlots: 1,
+            ),
+          ],
+          httpClient: MockClient(
+            (request) async => request.url.host == 'a.test'
+                ? _statusOnly(504)
+                : _jsonOk(_busyHtmlBody),
+          ),
+          throttleDuration: Duration.zero,
+          deadCheckDuration: Duration.zero,
+        );
+
+        final error = await _fetch(pool).then<Object?>(
+          (_) => null,
+          onError: (Object error) => error,
+        );
+
+        expect(error, isA<NetworkError>());
+        final message = (error! as NetworkError).message;
+        expect(message, contains('a.test: HTTP 504'));
+        expect(
+          message,
+          contains('overpass.nextgis.com: busy/timeout body under HTTP 200'),
+        );
+        expect(message, isNot(contains('SECRETKEY')));
+      },
+    );
+
+    test('OOM error is tagged with the host that produced it', () async {
+      final pool = _buildPool((request) async => _jsonOk(_oomBody));
+      final error = await _fetch(pool).then<Object?>(
+        (_) => null,
+        onError: (Object error) => error,
+      );
+      expect((error! as NetworkError).message, startsWith('b.test: '));
+    });
+
     test('default request timeout covers slow dense-tile responses', () {
       // Frankfurt-West z12 tile measured 34–37 s on overpass-api.de.
       expect(
@@ -445,37 +492,42 @@ void main() {
     );
 
     // -----------------------------------------------------------------------
-    // 10. isConsideredDead after 3 consecutive throttles → uses deadCheckDuration
+    // 10. Busy throttles back off exponentially — never the 10-min bench
     // -----------------------------------------------------------------------
-    test(
-      'uses deadCheckDuration instead of throttleDuration after 3 consecutive '
-      'throttle events on the same slot',
-      () async {
-        // Track which recovery duration actually fired by measuring wall time.
-        // Use deadCheckDuration=1ms so the test stays fast.
-        const shortDead = Duration(milliseconds: 1);
-        // throttleDuration is Duration.zero so normal throttles fire instantly;
-        // only after the 3rd consecutive error should the 1ms delay appear.
+    test('overpassThrottleBackoff doubles per error and caps', () {
+      Duration backoff(int errors) => overpassThrottleBackoff(
+        errors,
+        base: const Duration(seconds: 5),
+        cap: const Duration(seconds: 60),
+      );
+      expect(backoff(1), const Duration(seconds: 5));
+      expect(backoff(2), const Duration(seconds: 10));
+      expect(backoff(3), const Duration(seconds: 20));
+      expect(backoff(4), const Duration(seconds: 40));
+      expect(backoff(5), const Duration(seconds: 60));
+      expect(backoff(50), const Duration(seconds: 60));
+    });
 
+    test(
+      'three consecutive busy answers do not bench the instance for the '
+      'dead-check window',
+      () async {
         var callCount = 0;
         final pool = _buildPool(
           (request) async {
             callCount++;
-            // Throttle 3 times, then succeed.
-            if (callCount <= 3) return _statusOnly(429);
+            if (callCount <= 3) return _statusOnly(504);
             return _jsonOk(_okBody);
           },
           slotsA: 1,
           slotsB: 0,
           slotsC: 0,
           throttleDuration: Duration.zero,
-          deadCheckDuration: shortDead,
+          // Would hang the test if busy throttles still used it.
+          deadCheckDuration: const Duration(hours: 1),
         );
 
-        final bodyFuture = _fetch(pool);
-        await pumpEventQueue(times: 100);
-        await Future<void>.delayed(shortDead * 2);
-        final body = await bodyFuture;
+        final body = await _fetch(pool).timeout(const Duration(seconds: 5));
 
         expect(body, equals(_okBody));
         expect(callCount, equals(4));

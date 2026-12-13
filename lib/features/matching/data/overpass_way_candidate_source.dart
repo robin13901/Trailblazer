@@ -294,12 +294,7 @@ class OverpassWayCandidateSource implements WayCandidateSource {
         // Fetch raw JSON via a low-level POST that reuses OverpassClient's
         // retry/fallback logic, then persist the raw bytes so cache reads
         // stay format-stable across parser evolution.
-        final rawJson = await _client.fetchRawJson(
-          minLat: bbox.minLat,
-          minLon: bbox.minLon,
-          maxLat: bbox.maxLat,
-          maxLon: bbox.maxLon,
-        );
+        final rawJson = await _fetchTileJson(tile, bbox);
         final gzipBytes = Uint8List.fromList(gzip.encode(utf8.encode(rawJson)));
         final wayCount = _parser.parseWays(rawJson).length;
         if (persist) {
@@ -343,6 +338,41 @@ class OverpassWayCandidateSource implements WayCandidateSource {
     }
   }
 
+  /// Fetches one tile's raw Overpass JSON. When the whole-tile query fails
+  /// (busy servers reject or time out on dense urban tiles — Frankfurt-West
+  /// is 5.5 MB), the tile is split into four quadrants that are fetched one
+  /// by one and merged into a single envelope, deduplicated by way id.
+  /// Quadrants are ~4× cheaper server-side and succeeded on 2026-12-13 while
+  /// the whole tile failed on every public instance. The merged body is
+  /// cached under the z12 tile key exactly like a direct response.
+  Future<String> _fetchTileJson(TileId tile, LatLonBbox bbox) async {
+    try {
+      return await _client.fetchRawJson(
+        minLat: bbox.minLat,
+        minLon: bbox.minLon,
+        maxLat: bbox.maxLat,
+        maxLon: bbox.maxLon,
+      );
+    } on DomainError catch (error) {
+      _log.warning(
+        'whole-tile fetch failed: $tile — ${error.message}; '
+        'retrying as 4 quadrants',
+      );
+    }
+    final quadrantBodies = <String>[];
+    for (final quadrant in splitBboxIntoQuadrants(bbox)) {
+      quadrantBodies.add(
+        await _client.fetchRawJson(
+          minLat: quadrant.minLat,
+          minLon: quadrant.minLon,
+          maxLat: quadrant.maxLat,
+          maxLon: quadrant.maxLon,
+        ),
+      );
+    }
+    return mergeOverpassBodies(quadrantBodies);
+  }
+
   bool _geometryTouchesBbox(
     WayCandidate c,
     double minLat,
@@ -360,4 +390,62 @@ class OverpassWayCandidateSource implements WayCandidateSource {
     }
     return false;
   }
+}
+
+/// Splits [bbox] into its four equal quadrants (SW, SE, NW, NE).
+List<LatLonBbox> splitBboxIntoQuadrants(LatLonBbox bbox) {
+  final midLat = (bbox.minLat + bbox.maxLat) / 2;
+  final midLon = (bbox.minLon + bbox.maxLon) / 2;
+  return [
+    LatLonBbox(
+      minLat: bbox.minLat,
+      minLon: bbox.minLon,
+      maxLat: midLat,
+      maxLon: midLon,
+    ),
+    LatLonBbox(
+      minLat: bbox.minLat,
+      minLon: midLon,
+      maxLat: midLat,
+      maxLon: bbox.maxLon,
+    ),
+    LatLonBbox(
+      minLat: midLat,
+      minLon: bbox.minLon,
+      maxLat: bbox.maxLat,
+      maxLon: midLon,
+    ),
+    LatLonBbox(
+      minLat: midLat,
+      minLon: midLon,
+      maxLat: bbox.maxLat,
+      maxLon: bbox.maxLon,
+    ),
+  ];
+}
+
+/// Merges several Overpass JSON bodies into one envelope. Elements are
+/// deduplicated by `(type, id)` — a way crossing a quadrant border is
+/// returned (with full geometry) by every quadrant it touches.
+String mergeOverpassBodies(List<String> bodies) {
+  final seenKeys = <String>{};
+  final mergedElements = <Object?>[];
+  for (final body in bodies) {
+    final decoded = jsonDecode(body);
+    if (decoded is! Map<String, dynamic>) continue;
+    final elements = decoded['elements'];
+    if (elements is! List) continue;
+    for (final element in elements) {
+      if (element is Map<String, dynamic>) {
+        final key = '${element['type']}/${element['id']}';
+        if (!seenKeys.add(key)) continue;
+      }
+      mergedElements.add(element);
+    }
+  }
+  return jsonEncode({
+    'version': 0.6,
+    'generator': 'Trailblazer quadrant merge',
+    'elements': mergedElements,
+  });
 }

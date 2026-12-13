@@ -54,6 +54,24 @@ final List<OverpassEndpointConfig> kDefaultOverpassPoolEndpoints = [
   ),
 ];
 
+/// Cool-down for an instance after its [consecutiveErrors]-th busy/timeout
+/// signal in a row: `base · 2^(n-1)`, capped at [cap] (5 s, 10 s, 20 s, 40 s,
+/// 60 s … with the defaults).
+///
+/// 2026-12-13: busy answers (502/504 within milliseconds) used to bench an
+/// instance for a flat 10 minutes after the 3rd error — a dense tile then
+/// took 13:42 min to load although the servers were free again ~30 s later.
+/// The 10-minute `deadCheckDuration` now applies only to hard 4xx failures.
+Duration overpassThrottleBackoff(
+  int consecutiveErrors, {
+  required Duration base,
+  required Duration cap,
+}) {
+  final exponent = (consecutiveErrors - 1).clamp(0, 16);
+  final backoff = base * (1 << exponent);
+  return backoff > cap ? cap : backoff;
+}
+
 /// Multi-instance Overpass pool implementing [OverpassRawFetcher].
 ///
 /// Routes each tile fetch to the least-busy healthy instance.  When an
@@ -90,7 +108,8 @@ class OverpassPool implements OverpassRawFetcher {
     required http.Client httpClient,
     String userAgent = 'Trailblazer/0.1 (github.com/I551358/Trailblazer)',
     Duration requestTimeout = kOverpassPoolRequestTimeout,
-    Duration throttleDuration = const Duration(seconds: 30),
+    Duration throttleDuration = const Duration(seconds: 5),
+    Duration maxThrottleDuration = const Duration(seconds: 60),
     Duration deadCheckDuration = const Duration(minutes: 10),
     OverpassQueryBuilder queryBuilder = const OverpassQueryBuilder(),
   }) : _slots = endpoints
@@ -105,6 +124,7 @@ class OverpassPool implements OverpassRawFetcher {
        _userAgent = userAgent,
        _requestTimeout = requestTimeout,
        _throttleDuration = throttleDuration,
+       _maxThrottleDuration = maxThrottleDuration,
        _deadCheckDuration = deadCheckDuration,
        _queryBuilder = queryBuilder;
 
@@ -113,6 +133,7 @@ class OverpassPool implements OverpassRawFetcher {
   final String _userAgent;
   final Duration _requestTimeout;
   final Duration _throttleDuration;
+  final Duration _maxThrottleDuration;
   final Duration _deadCheckDuration;
   final OverpassQueryBuilder _queryBuilder;
 
@@ -153,31 +174,46 @@ class OverpassPool implements OverpassRawFetcher {
   Future<String> _dispatch(String query) async {
     final maxAttempts = _slots.length * 2;
     DomainError? lastError;
+    // Per-attempt `host: reason` log so an exhausted fetch says WHY each
+    // instance failed (surfaced in Settings + the DB export). Hosts only —
+    // the NextGIS key lives in the URL path and never appears here.
+    final failures = <String>[];
 
     for (var attempt = 0; attempt < maxAttempts; attempt++) {
       // Every instance hard-rejected (e.g. all 4xx): waiting out the dead
       // window would park the caller for minutes — fail now instead.
       if (_slots.every((slot) => slot.isDisabled)) {
-        throw lastError ??
-            const NetworkError(
-              'All Overpass instances are disabled after hard failures',
-            );
+        throw NetworkError(
+          'All Overpass instances rejected the request: '
+          '${failures.join('; ')}',
+          statusCode: lastError is NetworkError ? lastError.statusCode : null,
+        );
       }
       final slot = await _acquireSlot();
       try {
         final body = await _postToSlot(slot, query);
         slot.markSuccess();
         return body;
-      } on _ThrottleSignal {
+      } on _ThrottleSignal catch (signal) {
+        failures.add('${slot.endpoint.host}: ${signal.reason}');
         _applyThrottle(slot);
         // Continue loop: _acquireSlot will skip the throttled instance.
       } on _InstanceFailure catch (failure) {
+        failures.add('${slot.endpoint.host}: ${failure.error.message}');
         lastError = failure.error;
         _disableInstance(slot, failure.error);
         // Continue loop: the disabled instance is skipped from now on.
+      } on NetworkError catch (error) {
+        // Deterministic (OOM / HTTP 400): no point retrying the same query —
+        // the caller subdivides the tile. Tag it with the host.
+        throw NetworkError(
+          '${slot.endpoint.host}: ${error.message}',
+          statusCode: error.statusCode,
+        );
       } on DomainError {
         rethrow;
       } on Object catch (error, stackTrace) {
+        failures.add('${slot.endpoint.host}: $error');
         lastError = DomainError.wrap(error, stackTrace);
       } finally {
         slot.releaseSlot();
@@ -185,10 +221,11 @@ class OverpassPool implements OverpassRawFetcher {
       }
     }
 
-    throw lastError ??
-        const NetworkError(
-          'Overpass pool exhausted all attempts across all instances',
-        );
+    throw NetworkError(
+      'Overpass pool exhausted all attempts across all instances: '
+      '${failures.join('; ')}',
+      statusCode: lastError is NetworkError ? lastError.statusCode : null,
+    );
   }
 
   /// Waits until a healthy slot is available, then claims it.
@@ -225,9 +262,11 @@ class OverpassPool implements OverpassRawFetcher {
   /// Marks [slot] as throttled and schedules automatic recovery.
   void _applyThrottle(_InstanceSlot slot) {
     slot.markThrottled();
-    final recoveryDuration = slot.isConsideredDead
-        ? _deadCheckDuration
-        : _throttleDuration;
+    final recoveryDuration = overpassThrottleBackoff(
+      slot.consecutiveErrors,
+      base: _throttleDuration,
+      cap: _maxThrottleDuration,
+    );
     _log.warning(
       'Throttling ${slot.endpoint.host} for ${recoveryDuration.inSeconds}s '
       '(consecutive errors: ${slot.consecutiveErrors})',
@@ -283,9 +322,9 @@ class OverpassPool implements OverpassRawFetcher {
           )
           .timeout(_requestTimeout);
     } on TimeoutException {
-      throw const _ThrottleSignal();
-    } on Object {
-      throw const _ThrottleSignal();
+      throw _ThrottleSignal('timeout after ${_requestTimeout.inSeconds}s');
+    } on Object catch (error) {
+      throw _ThrottleSignal('connection error ($error)');
     }
 
     if (response.statusCode == 200) {
@@ -297,13 +336,13 @@ class OverpassPool implements OverpassRawFetcher {
             'Overpass query exceeded server memory ceiling (out of memory)',
           );
         case _BodyKind.transientError:
-          throw const _ThrottleSignal();
+          throw const _ThrottleSignal('busy/timeout body under HTTP 200');
       }
     }
 
     if (response.statusCode == 429 ||
         (response.statusCode >= 500 && response.statusCode < 600)) {
-      throw const _ThrottleSignal();
+      throw _ThrottleSignal('HTTP ${response.statusCode}');
     }
 
     final error = NetworkError(
@@ -401,7 +440,10 @@ class _InstanceSlot {
 /// instance is temporarily unavailable and the request should be retried on
 /// another instance.
 class _ThrottleSignal implements Exception {
-  const _ThrottleSignal();
+  const _ThrottleSignal(this.reason);
+
+  /// Short human-readable cause, e.g. `HTTP 504` or `timeout after 90s`.
+  final String reason;
 }
 
 /// Thrown internally by [OverpassPool._postToSlot] when one instance rejects

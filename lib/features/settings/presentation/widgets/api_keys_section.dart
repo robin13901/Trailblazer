@@ -1,6 +1,7 @@
 import 'package:auto_explore/core/prefs/app_prefs.dart';
 import 'package:auto_explore/features/matching/data/matching_providers.dart';
 import 'package:auto_explore/features/matching/data/overpass_endpoint_probe.dart';
+import 'package:auto_explore/features/matching/data/road_fetch_diagnostics.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -155,29 +156,48 @@ class _OverpassConnectionTestDialogState
     for (final endpoint in _endpoints)
       ref.read(overpassEndpointProbeProvider).probe(endpoint),
   ];
+  late final Future<RoadFetchFailure?> _lastFailure = ref
+      .read(roadFetchDiagnosticsProvider)
+      .lastFailure();
 
   @override
   Widget build(BuildContext context) {
     final hasNextGis = ref.read(nextgisApiKeyProvider).isNotEmpty;
     return AlertDialog(
       title: const Text('Overpass-Server'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          for (var index = 0; index < _endpoints.length; index++)
-            _ProbeRow(
-              label: _labelFor(_endpoints[index]),
-              probe: _probes[index],
-            ),
-          if (!hasNextGis) ...[
-            const SizedBox(height: 8),
-            Text(
-              'Kein NextGIS-Key hinterlegt.',
-              style: Theme.of(context).textTheme.bodySmall,
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (var index = 0; index < _endpoints.length; index++)
+              _ProbeRow(
+                label: _labelFor(_endpoints[index]),
+                probe: _probes[index],
+              ),
+            if (!hasNextGis) ...[
+              const SizedBox(height: 8),
+              Text(
+                'Kein NextGIS-Key hinterlegt.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+            FutureBuilder<RoadFetchFailure?>(
+              future: _lastFailure,
+              builder: (context, snapshot) {
+                final failure = snapshot.data;
+                if (failure == null) return const SizedBox.shrink();
+                return Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Text(
+                    describeRoadFetchFailure(failure),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                );
+              },
             ),
           ],
-        ],
+        ),
       ),
       actions: [
         TextButton(
@@ -246,6 +266,18 @@ class _ProbeRow extends StatelessWidget {
       },
     );
   }
+}
+
+/// German description of the last failed road fetch, e.g.
+/// `Letzter Fehler beim Straßendaten-Laden (13.12. 16:39): …`.
+String describeRoadFetchFailure(RoadFetchFailure failure) {
+  final local = failure.failedAt.toLocal();
+  String twoDigits(int value) => value.toString().padLeft(2, '0');
+  final stamp =
+      '${twoDigits(local.day)}.${twoDigits(local.month)}. '
+      '${twoDigits(local.hour)}:${twoDigits(local.minute)}';
+  return 'Letzter Fehler beim Straßendaten-Laden ($stamp):\n'
+      '${failure.message}';
 }
 
 /// German one-line description of a probe outcome.

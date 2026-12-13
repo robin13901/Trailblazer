@@ -21,6 +21,7 @@ import 'package:auto_explore/features/matching/data/overpass_client.dart';
 import 'package:auto_explore/features/matching/data/overpass_endpoint_probe.dart';
 import 'package:auto_explore/features/matching/data/overpass_pool.dart';
 import 'package:auto_explore/features/matching/data/overpass_way_candidate_source.dart';
+import 'package:auto_explore/features/matching/data/road_fetch_diagnostics.dart';
 import 'package:auto_explore/features/matching/data/tile_bbox_math.dart';
 import 'package:auto_explore/features/matching/data/trip_match_coordinator.dart';
 import 'package:auto_explore/features/matching/data/trip_road_fetch_coordinator.dart';
@@ -175,7 +176,8 @@ final connectivitySeamProvider = Provider<ConnectivitySeam>(
 final tripRoadFetchCoordinatorProvider = Provider<TripRoadFetchCoordinator>((
   ref,
 ) {
-  return TripRoadFetchCoordinator(
+  final diagnostics = ref.watch(roadFetchDiagnosticsProvider);
+  final coordinator = TripRoadFetchCoordinator(
     source: ref.watch(wayCandidateSourceProvider),
     pendingDao: ref.watch(appDatabaseProvider).pendingRoadFetchesDao,
     repository: ref.watch(tripsRepositoryProvider),
@@ -189,8 +191,17 @@ final tripRoadFetchCoordinatorProvider = Provider<TripRoadFetchCoordinator>((
         ref.read(matchProgressProvider.notifier).update(tripId, frac),
     progressClearSink: (tripId) =>
         ref.read(matchProgressProvider.notifier).clear(tripId),
+    errorSink: (tripId, message) =>
+        unawaited(diagnostics.record(tripId, message)),
   );
+  ref.onDispose(coordinator.dispose);
+  return coordinator;
 });
+
+/// Remembers the last failed road fetch (Settings dialog + DB export).
+final roadFetchDiagnosticsProvider = Provider<RoadFetchDiagnostics>(
+  (ref) => RoadFetchDiagnostics(ref.watch(appDatabaseProvider)),
+);
 
 /// Phase 5 (Plan 05-07): coordinator wiring pending trips into the
 /// matcher isolate and DAO writes.
