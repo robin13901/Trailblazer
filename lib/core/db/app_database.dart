@@ -60,6 +60,8 @@ WHERE EXISTS (SELECT 1 FROM trip_points WHERE trip_id = trips.id)''';
     OverpassWayCache,
     PendingRoadFetches,
     WayRegionAttribution,
+    WayRegionSignatures,
+    WholeWayAttributions,
     DrivenWayGeometry,
     Vehicles,
     Refuels,
@@ -77,7 +79,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor]) : super(executor ?? _openConnection());
 
   @override
-  int get schemaVersion => 14;
+  int get schemaVersion => 15;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -280,6 +282,15 @@ class AppDatabase extends _$AppDatabase {
         if (from >= 3) {
           await m.addColumn(overpassWayCache, overpassWayCache.lastUsedAt);
         }
+      }
+      if (from < 15 && to >= 15) {
+        // v15 (2026-12-13): compact attribution storage for "whole" ways.
+        // Purely additive — both tables are new for every upgrade path. The
+        // existing rows are moved over lazily by `AttributionCompactionService`
+        // (background, chunked, transactional) so the upgrade itself stays
+        // instant.
+        await m.createTable(wayRegionSignatures);
+        await m.createTable(wholeWayAttributions);
       }
     },
     beforeOpen: (details) async {

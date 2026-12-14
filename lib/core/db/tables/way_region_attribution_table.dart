@@ -66,3 +66,35 @@ class WayRegionAttribution extends Table {
   @override
   Set<Column> get primaryKey => {wayId, regionId, rangeStartM};
 }
+
+/// Distinct region memberships shared by many ways (schema v15, 2026-12-13).
+///
+/// [entries] is the canonical encoding of one way's attribution set:
+/// `level:regionId` pairs sorted by (level, regionId) and joined with `;`,
+/// e.g. `4:2145268;6:62428;8:1022456;9:8901234;10:8901235`. Every way inside
+/// the same Ortsteil shares one row here.
+class WayRegionSignatures extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get entries => text().unique()();
+}
+
+/// Compact attribution for "whole" ways (schema v15, 2026-12-13): ways whose
+/// every attribution row is `[0, lengthM]` — i.e. the way lies completely
+/// inside each of its regions (97 % of all ways). One row per way instead of
+/// one per (way, region); the DAO expands it back to exactly the rows
+/// `(wayId, regionId, adminLevel, 0.0, lengthM)` the old table held, so every
+/// reader sees bit-identical values. Ways crossing a region boundary stay in
+/// [WayRegionAttribution] unchanged.
+class WholeWayAttributions extends Table {
+  /// OSM way id (rowid alias — no separate index).
+  IntColumn get wayId => integer()();
+
+  /// [WayRegionSignatures.id] of the way's region set.
+  IntColumn get signatureId => integer().references(WayRegionSignatures, #id)();
+
+  /// The common `rangeEndM` of all the way's rows (its clipped length).
+  RealColumn get lengthM => real()();
+
+  @override
+  Set<Column> get primaryKey => {wayId};
+}

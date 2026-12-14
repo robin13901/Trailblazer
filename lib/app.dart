@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:auto_explore/core/db/app_database_providers.dart';
 import 'package:auto_explore/core/db/daos/driven_way_geometry_dao.dart';
 import 'package:auto_explore/core/db/daos/driven_way_intervals_dao.dart';
+import 'package:auto_explore/core/db/daos/way_region_attribution_dao.dart';
 import 'package:auto_explore/core/errors/result.dart';
 import 'package:auto_explore/core/l10n/app_locale.dart';
 import 'package:auto_explore/core/prefs/app_prefs.dart';
@@ -11,6 +12,7 @@ import 'package:auto_explore/core/theme/app_theme.dart';
 import 'package:auto_explore/features/coverage/data/way_geometry_backfill_service.dart';
 import 'package:auto_explore/features/matching/data/matching_providers.dart';
 import 'package:auto_explore/features/matching/data/tile_cache_compaction.dart';
+import 'package:auto_explore/features/regions/data/attribution_compaction_service.dart';
 import 'package:auto_explore/features/regions/data/coverage_compute_providers.dart';
 import 'package:auto_explore/features/startup/data/global_recalc_progress_provider.dart';
 import 'package:auto_explore/features/trips/data/trips_dao.dart';
@@ -80,8 +82,9 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
       await _runCoverageRecomputeMigrationIfNeeded(force: rematched);
       // Way-geometry backfill runs AFTER recompute so the tile cache is warm.
       await _runWayGeometryBackfillIfNeeded();
-      // Local-only, lowest priority: shrink the tile cache last.
+      // Local-only, lowest priority: shrink the caches last.
       await _runTileCacheCompactionIfNeeded();
+      await _runAttributionCompaction();
     } finally {
       ref.read(globalRecalcProgressProvider.notifier).clear();
     }
@@ -299,6 +302,31 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
       // ignore: avoid_catches_without_on_clauses
     } catch (e, st) {
       _log.warning('tile-cache compaction failed (will retry): $e', e, st);
+    }
+  }
+
+  /// Moves legacy whole-way attribution rows to compact storage (lossless).
+  /// Runs every launch — a no-op scan once done; also covers restored
+  /// pre-v15 backups. VACUUMs once when a large move freed pages.
+  Future<void> _runAttributionCompaction() async {
+    try {
+      final db = ref.read(appDatabaseProvider);
+      final moved = await AttributionCompactionService(
+        attributionDao: WayRegionAttributionDao(db),
+      ).run();
+      if (moved > 10000) {
+        try {
+          await db.customStatement('VACUUM');
+          // A failed VACUUM only costs disk space; never surface it.
+          // ignore: avoid_catches_without_on_clauses
+        } catch (e) {
+          _log.info('attribution compaction: VACUUM skipped: $e');
+        }
+      }
+      // A cache-maintenance hiccup must never crash startup.
+      // ignore: avoid_catches_without_on_clauses
+    } catch (e, st) {
+      _log.warning('attribution compaction failed (will retry): $e', e, st);
     }
   }
 
